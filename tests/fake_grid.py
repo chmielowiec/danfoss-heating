@@ -68,23 +68,17 @@ class ServerTunnel:
         temp_pk, temp_sk = crypto.keypair()
         cookie = crypto.random_bytes(96)
         long_nonce = crypto.random_bytes(16)
-        cook = crypto.box(
-            temp_pk + cookie, b"CurveCPK" + long_nonce, client_temp_pk, self.sk
-        )
+        cook = crypto.box(temp_pk + cookie, b"CurveCPK" + long_nonce, client_temp_pk, self.sk)
         self.w.write(_pkt(CMD_COOK, long_nonce + cook))
         cmd, body = await _read(self.r)
         assert cmd == CMD_VOCH
         assert body[:96] == cookie
         (n,) = struct.unpack_from(">Q", body, 96)
         self.k = crypto.beforenm(client_temp_pk, temp_sk)
-        vouch = crypto.box_open_afternm(
-            body[104:], b"CurveCP-client-I" + struct.pack(">Q", n), self.k
-        )
+        vouch = crypto.box_open_afternm(body[104:], b"CurveCP-client-I" + struct.pack(">Q", n), self.k)
         self.client_pk = vouch[:32]
         inner_nonce = vouch[32:48]
-        inner = crypto.box_open(
-            vouch[48:96], b"CurveCPV" + inner_nonce, self.client_pk, self.sk
-        )
+        inner = crypto.box_open(vouch[48:96], b"CurveCPV" + inner_nonce, self.client_pk, self.sk)
         assert inner == client_temp_pk, "vouch does not match temp key"
         assert vouch[96] == 0
         await self._send_enc(CMD_REDY, b"CurveCP-server-R", ready_payload)
@@ -105,9 +99,7 @@ class ServerTunnel:
         cmd, body = await _read(self.r)
         assert cmd == CMD_MESG
         (n,) = struct.unpack_from(">Q", body)
-        plain = crypto.box_open_afternm(
-            body[8:], b"CurveCP-client-M" + struct.pack(">Q", n), self.k
-        )
+        plain = crypto.box_open_afternm(body[8:], b"CurveCP-client-M" + struct.pack(">Q", n), self.k)
         (ln,) = struct.unpack_from(">H", plain)
         return plain[2 : 2 + ln]
 
@@ -122,14 +114,9 @@ class FakeThermostat:
             dom.Msg.GLOBAL_SOFTWAREBUILDREVISION: struct.pack("<H", 127),
             dom.Msg.GLOBAL_HARDWAREREVISION: struct.pack("<H", 0x0301),
             dom.Msg.SYSTEM_ROOM_NAME: bytes([32]) + b"Bathroom".ljust(32, b"\0"),
-            dom.Msg.SYSTEM_HOUSE_NAME: bytes([32])
-            + bytes(32),  # never set -> zero filled
-            dom.Msg.WIFI_CONNECT_SSID: bytes(
-                [0]
-            ),  # zero-length string (issue #19 shape)
-            dom.Msg.SYSTEM_WIZARD_INFO: bytes(
-                [6, 1, 2, 0, 0, 40, 1]
-            ),  # devi 15K, room+floor, 1000 W
+            dom.Msg.SYSTEM_HOUSE_NAME: bytes([32]) + bytes(32),  # never set -> zero filled
+            dom.Msg.WIFI_CONNECT_SSID: bytes([0]),  # zero-length string (issue #19 shape)
+            dom.Msg.SYSTEM_WIZARD_INFO: bytes([6, 1, 2, 0, 0, 40, 1]),  # devi 15K, room+floor, 1000 W
             dom.Msg.HEATING_TEMPERATURE_FLOOR: struct.pack("<h", 2450),
             dom.Msg.HEATING_TEMPERATURE_ROOM: struct.pack("<h", 2210),
             dom.Msg.SCHEDULER_CONTROL_INFO: bytes([dom.ControlState.AT_HOME]),
@@ -151,9 +138,7 @@ class FakeThermostat:
 
     def _pkt(self, code: int) -> bytes:
         payload = self.values[code]
-        return (
-            dom.HEADER.pack(dom.MSG_CLASS_OF.get(code, 5), code, len(payload)) + payload
-        )
+        return dom.HEADER.pack(dom.MSG_CLASS_OF.get(code, 5), code, len(payload)) + payload
 
     def initial_dump(self) -> bytes:
         # leading garbage byte, as the real device does
@@ -205,12 +190,11 @@ class FakeGrid:
         self.drop_device_data = False  # simulate silent device
         self.refuse_calls = False
         self.grid_conns: list[ServerTunnel] = []
+        self._writers: list[asyncio.StreamWriter] = []
 
     async def start(self) -> None:
         self.grid_server = await asyncio.start_server(self._grid_client, "127.0.0.1", 0)
-        self.relay_server = await asyncio.start_server(
-            self._relay_client, "127.0.0.1", 0
-        )
+        self.relay_server = await asyncio.start_server(self._relay_client, "127.0.0.1", 0)
 
     @property
     def grid_port(self) -> int:
@@ -223,7 +207,15 @@ class FakeGrid:
     async def stop(self) -> None:
         for s in (self.grid_server, self.relay_server):
             s.close()
-            await s.wait_closed()
+        for w in list(self._writers):
+            w.close()
+        # Python 3.13 wait_closed() blocks until every client connection is gone;
+        # a still-loaded HA entry may hold one, so never block teardown on it.
+        for s in (self.grid_server, self.relay_server):
+            try:
+                await asyncio.wait_for(s.wait_closed(), 1)
+            except TimeoutError:
+                pass
 
     async def kill_grid_connections(self) -> None:
         for t in self.grid_conns:
@@ -231,6 +223,7 @@ class FakeGrid:
         self.grid_conns.clear()
 
     async def _grid_client(self, reader, writer) -> None:
+        self._writers.append(writer)
         t = ServerTunnel(reader, writer, self.grid_sk)
         try:
             await t.handshake()
@@ -242,9 +235,7 @@ class FakeGrid:
                     await t.send(control.protocol_version())
                 elif kind == control.MSG_PING:
                     seq = pb.get(pb.decode(body), 1)
-                    await t.send(
-                        bytes([control.MSG_PONG]) + pb.encode([(1, "varint", seq)])
-                    )
+                    await t.send(bytes([control.MSG_PONG]) + pb.encode([(1, "varint", seq)]))
                 elif kind == control.MSG_CALL_REMOTE:
                     f = pb.decode(body)
                     req_id = pb.get(f, 1)
@@ -254,9 +245,7 @@ class FakeGrid:
                     else:
                         tunnel_id = crypto.random_bytes(16)
                         self.tunnels[tunnel_id] = self.device_pk
-                        server = pb.encode(
-                            [(1, "string", "127.0.0.1"), (2, "varint", self.relay_port)]
-                        )
+                        server = pb.encode([(1, "string", "127.0.0.1"), (2, "varint", self.relay_port)])
                         peer = pb.encode(
                             [
                                 (3, "string", peer_hex),
@@ -278,6 +267,7 @@ class FakeGrid:
             writer.close()
 
     async def _relay_client(self, reader, writer) -> None:
+        self._writers.append(writer)
         try:
             hdr = await reader.readexactly(2)
             (ln,) = struct.unpack(">H", hdr)
@@ -293,9 +283,7 @@ class FakeGrid:
                 return
             hold = bytes([control.FWD_HOLD])
             writer.write(struct.pack(">H", len(hold)) + hold)
-            reply = bytes([control.FWD_REPLY]) + pb.encode(
-                [(1, "string", control.FORWARD_SIGNATURE)]
-            )
+            reply = bytes([control.FWD_REPLY]) + pb.encode([(1, "string", control.FORWARD_SIGNATURE)])
             writer.write(struct.pack(">H", len(reply)) + reply)
             await writer.drain()
             # now we *are* the device

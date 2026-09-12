@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import struct
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import IntEnum, IntFlag
 
 from .errors import ProtocolError
@@ -231,7 +231,7 @@ class Packet:
                 hour & 63,
                 minute,
                 sec,
-                tzinfo=timezone.utc,
+                tzinfo=UTC,
             )
         except ValueError:
             return None
@@ -244,16 +244,10 @@ class Packet:
 
     def _need(self, n: int) -> None:
         if len(self.payload) < n:
-            raise ProtocolError(
-                f"payload of msg {self.msg_code} too short ({len(self.payload)} < {n})"
-            )
+            raise ProtocolError(f"payload of msg {self.msg_code} too short ({len(self.payload)} < {n})")
 
     def __str__(self) -> str:
-        name = (
-            Msg(self.msg_code).name
-            if self.msg_code in Msg._value2member_map_
-            else str(self.msg_code)
-        )
+        name = Msg(self.msg_code).name if self.msg_code in Msg._value2member_map_ else str(self.msg_code)
         return f"{self.msg_class}/{name} {self.payload.hex()}"
 
 
@@ -265,9 +259,7 @@ def parse_stream(data: bytes) -> list[Packet]:
         msg_class, msg_code, length = HEADER.unpack_from(data, pos)
         start = pos + HEADER_SIZE
         if start + length > len(data):
-            raise ProtocolError(
-                f"packet at {pos} claims {length} bytes, only {len(data) - start} left"
-            )
+            raise ProtocolError(f"packet at {pos} claims {length} bytes, only {len(data) - start} left")
         packets.append(Packet(msg_class, msg_code, bytes(data[start : start + length])))
         pos = start + length
     return packets
@@ -278,11 +270,7 @@ def _build(msg_code: int, payload: bytes, msg_class: int | None = None) -> bytes
     cls = MSG_CLASS_OF[msg_code] if msg_class is None else msg_class
     if len(payload) > 255:
         raise ValueError("payload too long")
-    return (
-        bytes([1 if not payload else 0])
-        + HEADER.pack(cls, msg_code, len(payload))
-        + payload
-    )
+    return bytes([1 if not payload else 0]) + HEADER.pack(cls, msg_code, len(payload)) + payload
 
 
 def request(msg_code: int) -> bytes:
@@ -313,7 +301,7 @@ def write_away_interval(start: datetime | None, end: datetime | None) -> bytes:
         if d is None:
             out += b"\x00" + bytes(6)
         else:
-            d = d.astimezone(timezone.utc)
+            d = d.astimezone(UTC)
             dow = d.isoweekday()  # Mon=1..Sun=7
             out += bytes(
                 [

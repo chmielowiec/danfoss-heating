@@ -29,9 +29,7 @@ class HouseConfig:
     rooms: tuple[Room, ...] = field(default_factory=tuple)
 
 
-async def pair_and_fetch_config(
-    grid: GridConnection, otp: str, user_name: str = "Home Assistant"
-) -> HouseConfig:
+async def pair_and_fetch_config(grid: GridConnection, otp: str, user_name: str = "Home Assistant") -> HouseConfig:
     """Complete OTP pairing with the phone and download the shared house configuration.
 
     The phone app must be on the "Share house" screen showing the OTP. After the
@@ -46,9 +44,7 @@ async def pair_and_fetch_config(
     try:
         await cfg.connect(phone_id, dom.CONFIG_PROTOCOL_NAME)
     except DeviSmartError as exc:
-        raise PairingError(
-            f"paired, but the phone refused the configuration request: {exc}"
-        ) from exc
+        raise PairingError(f"paired, but the phone refused the configuration request: {exc}") from exc
     try:
         request = {
             "phoneName": user_name,
@@ -101,8 +97,6 @@ def _parse_house(data: bytes) -> HouseConfig:
         raise PairingError("the shared house contains no DEVIreg Smart thermostats")
     return HouseConfig(
         house_name=str(obj.get("houseName", "")),
-        house_peer_id=(str(obj["housePeerId"]).strip() or None)
-        if obj.get("housePeerId")
-        else None,
+        house_peer_id=(str(obj["housePeerId"]).strip() or None) if obj.get("housePeerId") else None,
         rooms=tuple(rooms),
     )

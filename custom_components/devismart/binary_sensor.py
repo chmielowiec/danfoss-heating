@@ -92,14 +92,8 @@ BINARY_SENSORS: tuple[DeviBinaryDescription, ...] = (
 )
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback
-) -> None:
-    add(
-        DeviSmartBinarySensor(c, d)
-        for c in entry.runtime_data.coordinators
-        for d in BINARY_SENSORS
-    )
+async def async_setup_entry(hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback) -> None:
+    add(DeviSmartBinarySensor(c, d) for c in entry.runtime_data.coordinators for d in BINARY_SENSORS)
 
 
 class DeviSmartBinarySensor(DeviSmartEntity, BinarySensorEntity):

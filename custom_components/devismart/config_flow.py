@@ -47,25 +47,19 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
             self._manager = GridManager(self._key)
         return self._manager
 
-    async def async_step_user(
-        self, user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
                 manager = await self._manager_get()
                 grid = await manager.grid()
-                house = await pair_and_fetch_config(
-                    grid, user_input[CONF_OTP], user_input[CONF_USER_NAME]
-                )
+                house = await pair_and_fetch_config(grid, user_input[CONF_OTP], user_input[CONF_USER_NAME])
             except (PairingError, PeerRefused) as exc:
                 _LOGGER.debug("Pairing failed: %s", exc)
                 errors["base"] = "invalid_otp"
             except GridError as exc:
                 _LOGGER.debug("Grid error: %s", exc)
-                errors["base"] = (
-                    "invalid_otp" if "pairing" in str(exc) else "cannot_connect"
-                )
+                errors["base"] = "invalid_otp" if "pairing" in str(exc) else "cannot_connect"
             except Exception:  # noqa: BLE001
                 _LOGGER.exception("Unexpected error during pairing")
                 errors["base"] = "unknown"
@@ -81,15 +75,10 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_USER_NAME: user_input[CONF_USER_NAME],
                         CONF_HOUSE_NAME: house.house_name,
                         CONF_HOUSE_PEER_ID: house.house_peer_id,
-                        CONF_ROOMS: [
-                            {ROOM_NAME: r.name, ROOM_PEER_ID: r.peer_id}
-                            for r in house.rooms
-                        ],
+                        CONF_ROOMS: [{ROOM_NAME: r.name, ROOM_PEER_ID: r.peer_id} for r in house.rooms],
                     },
                 )
-        return self.async_show_form(
-            step_id="user", data_schema=STEP_USER, errors=errors
-        )
+        return self.async_show_form(step_id="user", data_schema=STEP_USER, errors=errors)
 
     async def async_step_import(self, data: dict[str, Any]) -> ConfigFlowResult:
         """Import an existing ha-devi-mqtt devi_config.json (privateKey, rooms[].devicePeerID)."""
@@ -104,9 +93,7 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
         if not rooms or not data.get("privateKey"):
             return self.async_abort(reason="invalid_import")
         key = bytes.fromhex(data["privateKey"])
-        await self.async_set_unique_id(
-            data.get("homePeerId") or crypto.public_key(key).hex()
-        )
+        await self.async_set_unique_id(data.get("homePeerId") or crypto.public_key(key).hex())
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
             title=data.get("houseName") or "DEVIreg Smart",

@@ -56,10 +56,7 @@ def test_hsalsa20_known_vector():
         ]
     )
     firstkey = crypto.hsalsa20(shared, bytes(16))
-    assert (
-        firstkey.hex()
-        == "1b27556473e985d462cd51197a9a46c76009549eac6474f206c4ee0844f68389"
-    )
+    assert firstkey.hex() == "1b27556473e985d462cd51197a9a46c76009549eac6474f206c4ee0844f68389"
 
 
 def test_protobuf_roundtrip():

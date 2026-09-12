@@ -65,9 +65,7 @@ class GridConnection:
         self._ping_delay: int | None = None
         self._last_ping_sent = 0.0
         self._pong_event = asyncio.Event()
-        self.closed: asyncio.Future[Exception | None] = (
-            asyncio.get_event_loop().create_future()
-        )
+        self.closed: asyncio.Future[Exception | None] = asyncio.get_event_loop().create_future()
         self.endpoint: Endpoint | None = None
         self.last_rtt_ms: int | None = None
 
@@ -91,19 +89,15 @@ class GridConnection:
             try:
                 await self._connect_one(ep)
                 self.endpoint = ep
-                _LOGGER.info(
-                    "Connected to grid %s:%d as %s", ep.host, ep.port, self.peer_id_hex
-                )
+                _LOGGER.info("Connected to grid %s:%d as %s", ep.host, ep.port, self.peer_id_hex)
                 return
-            except (DeviSmartError, OSError, asyncio.TimeoutError) as exc:
+            except (TimeoutError, DeviSmartError, OSError) as exc:
                 _LOGGER.debug("Grid %s:%d failed: %s", ep.host, ep.port, exc)
                 last_exc = exc
         raise GridError(f"could not connect to any grid server: {last_exc}")
 
     async def _connect_one(self, ep: Endpoint) -> None:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(ep.host, ep.port), self.timeout
-        )
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(ep.host, ep.port), self.timeout)
         tunnel = MDGTunnel(reader, writer, self.private_key, self.timeout)
         try:
             await tunnel.handshake()
@@ -121,9 +115,7 @@ class GridConnection:
                         control.PROTOCOL_MAJOR,
                         control.PROTOCOL_MINOR,
                     ):
-                        raise ProtocolError(
-                            f"unsupported grid protocol {major}.{minor}"
-                        )
+                        raise ProtocolError(f"unsupported grid protocol {major}.{minor}")
                     break
                 _LOGGER.debug("Ignoring grid message %d during setup", msg[0])
         except BaseException:
@@ -133,9 +125,7 @@ class GridConnection:
         loop = asyncio.get_running_loop()
         if self.closed.done():
             self.closed = loop.create_future()
-        self._reader_task = loop.create_task(
-            self._reader_loop(), name="sdg-grid-reader"
-        )
+        self._reader_task = loop.create_task(self._reader_loop(), name="sdg-grid-reader")
         self._ping_task = loop.create_task(self._ping_loop(), name="sdg-grid-ping")
 
     # ------------------------------------------------------------------ close
@@ -173,9 +163,7 @@ class GridConnection:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
-            self._fail(
-                exc if isinstance(exc, DeviSmartError) else ConnectionClosed(repr(exc))
-            )
+            self._fail(exc if isinstance(exc, DeviSmartError) else ConnectionClosed(repr(exc)))
 
     def _dispatch(self, kind: int, body: bytes) -> None:
         if kind == control.MSG_PONG:
@@ -207,15 +195,13 @@ class GridConnection:
                 self._ping_seq += 1
                 try:
                     await asyncio.wait_for(self._pong_event.wait(), self.pong_timeout)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     raise ConnectionClosed("grid PONG timeout") from None
                 await asyncio.sleep(self.ping_interval)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
-            self._fail(
-                exc if isinstance(exc, DeviSmartError) else ConnectionClosed(repr(exc))
-            )
+            self._fail(exc if isinstance(exc, DeviSmartError) else ConnectionClosed(repr(exc)))
 
     # --------------------------------------------------------------- requests
     async def _request(self, build) -> control.PeerReply:
@@ -229,25 +215,19 @@ class GridConnection:
         try:
             await tunnel.send(build(req_id))
             return await asyncio.wait_for(fut, self.timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise GridError("grid request timed out") from None
         finally:
             self._requests.pop(req_id, None)
 
     async def call_remote(self, peer_id: bytes, protocol: str) -> control.PeerInfo:
-        reply = await self._request(
-            lambda i: control.call_remote(i, peer_id.hex(), protocol)
-        )
+        reply = await self._request(lambda i: control.call_remote(i, peer_id.hex(), protocol))
         if reply.result != 0 or reply.peer is None:
-            raise GridError(
-                f"grid refused connection to {peer_id.hex()} (code {reply.result}); peer offline?"
-            )
+            raise GridError(f"grid refused connection to {peer_id.hex()} (code {reply.result}); peer offline?")
         return reply.peer
 
     async def pair_remote(self, otp_server_part: str) -> control.PeerInfo:
         reply = await self._request(lambda i: control.pair_remote(i, otp_server_part))
         if reply.result != 0 or reply.peer is None:
-            raise GridError(
-                f"grid refused pairing (code {reply.result}); wrong or expired OTP?"
-            )
+            raise GridError(f"grid refused pairing (code {reply.result}); wrong or expired OTP?")
         return reply.peer

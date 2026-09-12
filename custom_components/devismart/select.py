@@ -11,9 +11,7 @@ from .entity import DeviSmartEntity
 from .pydevismart.device import MODES
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback
-) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback) -> None:
     add(DeviSmartModeSelect(c) for c in entry.runtime_data.coordinators)
 
 

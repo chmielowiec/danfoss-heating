@@ -36,12 +36,8 @@ SWITCHES = (
 )
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback
-) -> None:
-    add(
-        DeviSmartSwitch(c, d) for c in entry.runtime_data.coordinators for d in SWITCHES
-    )
+async def async_setup_entry(hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback) -> None:
+    add(DeviSmartSwitch(c, d) for c in entry.runtime_data.coordinators for d in SWITCHES)
 
 
 class DeviSmartSwitch(DeviSmartEntity, SwitchEntity):
@@ -54,11 +50,7 @@ class DeviSmartSwitch(DeviSmartEntity, SwitchEntity):
         return getattr(self.state_data, self.entity_description.key)
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self._run(
-            self.coordinator.device.set_switch(self.entity_description.key, True)
-        )
+        await self._run(self.coordinator.device.set_switch(self.entity_description.key, True))
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self._run(
-            self.coordinator.device.set_switch(self.entity_description.key, False)
-        )
+        await self._run(self.coordinator.device.set_switch(self.entity_description.key, False))

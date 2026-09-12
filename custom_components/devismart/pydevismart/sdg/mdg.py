@@ -41,6 +41,7 @@ CMD_REDY = int.from_bytes(b"REDY", "big")
 CMD_MESG = int.from_bytes(b"MESG", "big")
 
 COOKIE_SIZE = 96
+_UNSET: float = -1.0  # sentinel: "use self.timeout"
 LONG_NONCE_SIZE = 16
 HELO_ZERO_BYTES = 64
 
@@ -123,8 +124,10 @@ class MDGTunnel:
         _LOGGER.debug("-> %s (%d bytes)", cmd_name(cmd), len(body))
         await write_frame(self._writer, _packet(cmd, body), self.timeout)
 
-    async def _recv_raw(self) -> tuple[int, bytes]:
-        cmd, body = _parse(await read_frame(self._reader, self.timeout))
+    async def _recv_raw(self, timeout: float | None = _UNSET) -> tuple[int, bytes]:
+        if timeout is _UNSET:
+            timeout = self.timeout
+        cmd, body = _parse(await read_frame(self._reader, timeout))
         _LOGGER.debug("<- %s (%d bytes)", cmd_name(cmd), len(body))
         return cmd, body
 
@@ -151,10 +154,7 @@ class MDGTunnel:
         cmd, body = await self._recv_raw()
         if cmd != CMD_COOK:
             raise ProtocolError(f"expected COOK, got {cmd_name(cmd)}")
-        if (
-            len(body)
-            != LONG_NONCE_SIZE + crypto.MAC_SIZE + crypto.KEY_SIZE + COOKIE_SIZE
-        ):
+        if len(body) != LONG_NONCE_SIZE + crypto.MAC_SIZE + crypto.KEY_SIZE + COOKIE_SIZE:
             raise ProtocolError(f"bad COOK size {len(body)}")
         long_nonce = bytes(body[:LONG_NONCE_SIZE])
         plain = crypto.box_open(
@@ -175,13 +175,9 @@ class MDGTunnel:
             self.server_pk,
             self._sk,
         )
-        vouch_plain = (
-            self._pk + my_long_nonce + inner + b"\x00"
-        )  # no license certificate
+        vouch_plain = self._pk + my_long_nonce + inner + b"\x00"  # no license certificate
         n = self._next_nonce()
-        outer = crypto.box_afternm(
-            vouch_plain, _short_nonce(b"CurveCP-client-I", n), self._k
-        )
+        outer = crypto.box_afternm(vouch_plain, _short_nonce(b"CurveCP-client-I", n), self._k)
         await self._send_raw(CMD_VOCH, cookie + struct.pack(">Q", n) + outer)
 
         cmd, body = await self._recv_raw()
@@ -196,9 +192,7 @@ class MDGTunnel:
         if len(body) < 8 + crypto.MAC_SIZE:
             raise ProtocolError("data packet too short")
         (n,) = struct.unpack_from(">Q", body)
-        return crypto.box_open_afternm(
-            bytes(body[8:]), _short_nonce(prefix, n), self._k
-        )
+        return crypto.box_open_afternm(bytes(body[8:]), _short_nonce(prefix, n), self._k)
 
     async def send(self, payload: bytes) -> None:
         if self._k is None:
@@ -214,15 +208,9 @@ class MDGTunnel:
             )
             await self._send_raw(CMD_MESG, struct.pack(">Q", n) + enc)
 
-    async def recv(self, timeout: float | None = None) -> bytes:
-        """Receive one MESG payload. `timeout=None` waits forever."""
-        saved = self.timeout
-        if timeout is not None:
-            self.timeout = timeout
-        try:
-            cmd, body = await self._recv_raw()
-        finally:
-            self.timeout = saved
+    async def recv(self, timeout: float | None = _UNSET) -> bytes:
+        """Receive one MESG payload. Default: the tunnel timeout; `timeout=None` waits forever."""
+        cmd, body = await self._recv_raw(timeout)
         if cmd != CMD_MESG:
             raise ProtocolError(f"unexpected {cmd_name(cmd)} after handshake")
         plain = self._open_data(body, b"CurveCP-server-M")

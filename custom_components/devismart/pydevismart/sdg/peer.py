@@ -38,9 +38,7 @@ class PeerConnection:
         return self._grid.public_key
 
     async def _open_forwarded(self, info: control.PeerInfo) -> MDGTunnel:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(info.host, info.port), self.timeout
-        )
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(info.host, info.port), self.timeout)
         try:
             # Unencrypted forwarding request: tell the relay which tunnel we want
             body = control.forward_request(info.tunnel_id)
@@ -58,9 +56,7 @@ class PeerConnection:
                         raise ProtocolError(f"bad forward signature {sig!r}")
                     break
                 if cmd == control.FWD_ERROR:
-                    raise PeerRefused(
-                        f"connection refused by peer (code {control.parse_forward_error(payload)})"
-                    )
+                    raise PeerRefused(f"connection refused by peer (code {control.parse_forward_error(payload)})")
                 raise ProtocolError(f"unknown forward packet {cmd}")
             tunnel = MDGTunnel(reader, writer, self._grid.private_key, self.timeout)
             await tunnel.handshake()

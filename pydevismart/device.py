@@ -241,9 +241,7 @@ class DeviSmartDevice:
     async def start(self) -> None:
         if self._task is None:
             self._stopping = False
-            self._task = asyncio.get_running_loop().create_task(
-                self._run(), name=f"devismart-{self.name}"
-            )
+            self._task = asyncio.get_running_loop().create_task(self._run(), name=f"devismart-{self.name}")
 
     async def stop(self) -> None:
         self._stopping = True
@@ -261,7 +259,7 @@ class DeviSmartDevice:
         try:
             await asyncio.wait_for(self._first_state.wait(), timeout)
             return True
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False
 
     @property
@@ -347,9 +345,7 @@ class DeviSmartDevice:
         try:
             packets = dom.parse_stream(data)
         except ProtocolError as exc:
-            _LOGGER.warning(
-                "[%s] malformed message (%s): %s", self.name, exc, data.hex()
-            )
+            _LOGGER.warning("[%s] malformed message (%s): %s", self.name, exc, data.hex())
             return
         changes: dict[str, Any] = {}
         for pkt in packets:
@@ -360,10 +356,7 @@ class DeviSmartDevice:
         if changes:
             changes["last_update"] = time.monotonic()
             self._set(**changes)
-            if (
-                self.state.control_state is not None
-                and self.state.temperature_floor is not None
-            ):
+            if self.state.control_state is not None and self.state.temperature_floor is not None:
                 self._first_state.set()
 
     def _handle_packet(self, p: dom.Packet, ch: dict[str, Any]) -> None:  # noqa: C901 - flat dispatch table
@@ -429,10 +422,7 @@ class DeviSmartDevice:
             ch["production_date"] = p.date()
         elif code == Msg.SYSTEM_TIME:
             ch["device_time"] = p.date()
-        elif (
-            code == Msg.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME
-            or code == Msg.LOG_ENERGY_CONSUMPTION_TOTAL
-        ):
+        elif code == Msg.SYSTEM_RUNTIME_INFO_RELAY_ON_TIME or code == Msg.LOG_ENERGY_CONSUMPTION_TOTAL:
             ch["relay_on_time_total_s"] = p.u32()
         elif code == Msg.LOG_ENERGY_CONSUMPTION_30DAYS:
             ch["relay_on_time_30d_s"] = p.u32()
@@ -448,11 +438,7 @@ class DeviSmartDevice:
             ch["sensor_type"] = wi.sensor_type
             ch["floor_type"] = wi.flooring_type
             ch["room_type"] = wi.room_type
-            ch["output_power_w"] = (
-                None
-                if wi.output_power_w == dom.EXTERNAL_RELAY_POWER
-                else wi.output_power_w
-            )
+            ch["output_power_w"] = None if wi.output_power_w == dom.EXTERNAL_RELAY_POWER else wi.output_power_w
 
     _fw_ver: str | None = None
     _fw_build: int | None = None
@@ -460,11 +446,7 @@ class DeviSmartDevice:
     def _fw_string(self) -> str | None:
         if self._fw_ver is None:
             return None
-        return (
-            f"{self._fw_ver}.{self._fw_build}"
-            if self._fw_build is not None
-            else self._fw_ver
-        )
+        return f"{self._fw_ver}.{self._fw_build}" if self._fw_build is not None else self._fw_ver
 
     # ---------------------------------------------------------- outbound
     async def _send(self, data: bytes) -> None:
@@ -473,7 +455,7 @@ class DeviSmartDevice:
             raise NotConnected(f"{self.name} is not connected")
         try:
             await asyncio.wait_for(conn.send(data), self.command_timeout)
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             raise ConnectionClosed("send timed out") from exc
 
     async def _write_and_confirm(self, data: bytes, codes: list[int]) -> None:
@@ -533,37 +515,23 @@ class DeviSmartDevice:
             buf += dom.write_away_interval(None, None)
             buf += dom.write_bool(Msg.SCHEDULER_AWAY_ISPLANNED, False)
         elif cur == ControlState.PAUSE:
-            buf += dom.write_u8(
-                Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.FROST_PROTECTION_OFF
-            )
+            buf += dom.write_u8(Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.FROST_PROTECTION_OFF)
         elif cur == ControlState.OFF:
-            buf += dom.write_u8(
-                Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.OFF_STATE_OFF
-            )
+            buf += dom.write_u8(Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.OFF_STATE_OFF)
         elif cur == ControlState.AT_HOME_OVERRIDE:
-            buf += dom.write_u8(
-                Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.TEMPORARY_HOME_OFF
-            )
+            buf += dom.write_u8(Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.TEMPORARY_HOME_OFF)
 
         if mode == MODE_MANUAL:
-            buf += dom.write_u8(
-                Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.WEEKLY_SCHEDULE_OFF
-            )
+            buf += dom.write_u8(Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.WEEKLY_SCHEDULE_OFF)
         elif mode == MODE_SCHEDULE:
-            buf += dom.write_u8(
-                Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.WEEKLY_SCHEDULE_ON
-            )
+            buf += dom.write_u8(Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.WEEKLY_SCHEDULE_ON)
         elif mode == MODE_OVERRIDE:
-            buf += dom.write_u8(
-                Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.TEMPORARY_HOME_ON
-            )
+            buf += dom.write_u8(Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.TEMPORARY_HOME_ON)
         elif mode == MODE_VACATION:
             buf += dom.write_away_interval(None, None)
             buf += dom.write_bool(Msg.SCHEDULER_AWAY_ISPLANNED, True)
         elif mode == MODE_PAUSE:
-            buf += dom.write_u8(
-                Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.FROST_PROTECTION_ON
-            )
+            buf += dom.write_u8(Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.FROST_PROTECTION_ON)
         elif mode == MODE_OFF:
             buf += dom.write_u8(Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.OFF_STATE_ON)
         await self._write_and_confirm(bytes(buf), [Msg.SCHEDULER_CONTROL_INFO])
@@ -583,6 +551,4 @@ class DeviSmartDevice:
     async def set_brightness(self, value: int) -> None:
         if not 10 <= value <= 100:
             raise ValueError("brightness must be 10-100")
-        await self._write_and_confirm(
-            dom.write_u8(Msg.SYSTEM_UI_BRIGTHNESS, value), [Msg.SYSTEM_UI_BRIGTHNESS]
-        )
+        await self._write_and_confirm(dom.write_u8(Msg.SYSTEM_UI_BRIGTHNESS, value), [Msg.SYSTEM_UI_BRIGTHNESS])

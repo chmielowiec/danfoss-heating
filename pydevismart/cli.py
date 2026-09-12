@@ -54,9 +54,7 @@ async def cmd_pair(args: argparse.Namespace) -> None:
     mgr = GridManager(key)
     grid = await mgr.grid()
     print(f"Connected to grid. Our peer ID: {grid.peer_id_hex}")
-    print(
-        "In the DEVI app: Settings -> Share house -> generate a code, then type it here (digits only)."
-    )
+    print("In the DEVI app: Settings -> Share house -> generate a code, then type it here (digits only).")
     while True:
         otp = input("OTP: ").strip()
         if not otp:
@@ -73,10 +71,7 @@ async def cmd_pair(args: argparse.Namespace) -> None:
             "userName": args.user,
             "houseName": house.house_name,
             "homePeerId": house.house_peer_id,
-            "rooms": [
-                {"name": r.name, "devicePeerID": r.peer_id, "zone": r.zone}
-                for r in house.rooms
-            ],
+            "rooms": [{"name": r.name, "devicePeerID": r.peer_id, "zone": r.zone} for r in house.rooms],
         }
     )
     path.write_text(json.dumps(cfg, indent=2))
@@ -123,9 +118,7 @@ async def cmd_monitor(args: argparse.Namespace) -> None:
 async def cmd_set(args: argparse.Namespace) -> None:
     cfg = _load(Path(args.config))
     mgr = GridManager(bytes.fromhex(cfg["privateKey"]))
-    match = [
-        (n, p) for n, p in _devices(cfg) if args.device.lower() in (n.lower(), p.hex())
-    ]
+    match = [(n, p) for n, p in _devices(cfg) if args.device.lower() in (n.lower(), p.hex())]
     if len(match) != 1:
         raise SystemExit(f"device {args.device!r} not found or ambiguous")
     name, pid = match[0]
@@ -140,9 +133,7 @@ async def cmd_set(args: argparse.Namespace) -> None:
         if args.temp is not None:
             await dev.set_target_temperature(args.temp)
         if args.switch:
-            await dev.set_switch(
-                args.switch[0], args.switch[1].lower() in ("on", "1", "true")
-            )
+            await dev.set_switch(args.switch[0], args.switch[1].lower() in ("on", "1", "true"))
         await asyncio.sleep(3)
         _print_state(dev)
     finally:

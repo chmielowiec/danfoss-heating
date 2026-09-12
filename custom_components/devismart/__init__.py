@@ -35,9 +35,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: DeviSmartConfigEntry) ->
         raise ConfigEntryNotReady(f"Cannot reach the Danfoss grid: {exc}") from exc
 
     coordinators = [
-        DeviSmartCoordinator(
-            hass, entry, manager, room[ROOM_NAME], bytes.fromhex(room[ROOM_PEER_ID])
-        )
+        DeviSmartCoordinator(hass, entry, manager, room[ROOM_NAME], bytes.fromhex(room[ROOM_PEER_ID]))
         for room in entry.data[CONF_ROOMS]
     ]
     for c in coordinators:

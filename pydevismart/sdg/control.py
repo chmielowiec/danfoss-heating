@@ -63,9 +63,7 @@ def call_remote(req_id: int, peer_id_hex: str, protocol: str) -> bytes:
 
 
 def pair_remote(req_id: int, otp_server_part: str) -> bytes:
-    return bytes([MSG_PAIR_REMOTE]) + pb.encode(
-        [(1, "varint", req_id), (2, "string", otp_server_part)]
-    )
+    return bytes([MSG_PAIR_REMOTE]) + pb.encode([(1, "varint", req_id), (2, "string", otp_server_part)])
 
 
 @dataclass(frozen=True)

@@ -58,9 +58,7 @@ async def test_device_receives_state_and_writes(fake):
     assert s.wifi_ssid == ""  # zero-length string does not crash the parser
     assert s.temperature_floor == 24.5 and s.temperature_room == 22.1
     assert s.regulation_type == dom.RegulationType.ROOM_AND_FLOOR
-    assert (
-        s.current_temperature == 22.1
-    )  # room sensor drives regulation in room+floor mode
+    assert s.current_temperature == 22.1  # room sensor drives regulation in room+floor mode
     assert s.output_power_w == 1000
     assert s.mode == "schedule" and s.control_state_name == "at_home"
     assert s.target_temperature == 23.0
@@ -85,9 +83,7 @@ async def test_device_receives_state_and_writes(fake):
     # leaving OFF requires the OFF_STATE_OFF cancel command first
     await dev.set_mode(MODE_MANUAL)
     await asyncio.sleep(0.3)
-    cmds = [
-        p[0] for c, p in fake.thermostat.writes if c == dom.Msg.SCHEDULER_CONTROL_MODE
-    ]
+    cmds = [p[0] for c, p in fake.thermostat.writes if c == dom.Msg.SCHEDULER_CONTROL_MODE]
     assert cmds[-2:] == [
         dom.ControlModeCmd.OFF_STATE_OFF,
         dom.ControlModeCmd.WEEKLY_SCHEDULE_OFF,
@@ -104,9 +100,7 @@ async def test_device_receives_state_and_writes(fake):
 
 async def test_reconnect_after_grid_drop(fake):
     mgr = _manager(fake)
-    dev = DeviSmartDevice(
-        mgr.grid, fake.device_pk, name="bath", backoff_min=0.2, backoff_max=0.5
-    )
+    dev = DeviSmartDevice(mgr.grid, fake.device_pk, name="bath", backoff_min=0.2, backoff_max=0.5)
     await dev.start()
     assert await dev.wait_for_state(5)
     assert fake.device_sessions == 1
@@ -162,9 +156,7 @@ async def test_watchdog_reconnects_silent_device(fake):
 async def test_refused_peer_keeps_retrying(fake):
     fake.refuse_calls = True
     mgr = _manager(fake)
-    dev = DeviSmartDevice(
-        mgr.grid, fake.device_pk, name="bath", backoff_min=0.1, backoff_max=0.2
-    )
+    dev = DeviSmartDevice(mgr.grid, fake.device_pk, name="bath", backoff_min=0.1, backoff_max=0.2)
     await dev.start()
     await asyncio.sleep(0.6)
     assert not dev.state.connected
@@ -172,4 +164,16 @@ async def test_refused_peer_keeps_retrying(fake):
     fake.refuse_calls = False
     assert await dev.wait_for_state(5)
     await dev.stop()
+    await mgr.close()
+
+
+async def test_grid_survives_quiet_periods_longer_than_socket_timeout(fake):
+    """Regression: recv(timeout=None) must wait indefinitely, not fall back to the 10 s socket timeout."""
+    from pydevismart import crypto
+
+    mgr = GridManager(crypto.create_private_key(), endpoints=(Endpoint("127.0.0.1", fake.grid_port),), timeout=0.5)
+    grid = await mgr.grid()
+    grid.ping_interval = 2.0  # grid stays silent for 2 s > 0.5 s socket timeout between pings
+    await asyncio.sleep(3.5)
+    assert grid.connected, grid.closed.result() if grid.closed.done() else None
     await mgr.close()

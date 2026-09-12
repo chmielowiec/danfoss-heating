@@ -46,9 +46,7 @@ _PRESET_TO_MODE = {
 _MODE_TO_PRESET = {v: k for k, v in _PRESET_TO_MODE.items()}
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback
-) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback) -> None:
     add(DeviSmartClimate(c) for c in entry.runtime_data.coordinators)
 
 
@@ -111,9 +109,7 @@ class DeviSmartClimate(DeviSmartEntity, ClimateEntity):
             "room_temperature": s.temperature_room,
             "control_state": s.control_state_name,
             "active_setpoint": s.active_setpoint_attr,
-            "regulation": {0: "room", 1: "floor", 2: "room_and_floor"}.get(
-                s.regulation_type
-            ),
+            "regulation": {0: "room", 1: "floor", 2: "room_and_floor"}.get(s.regulation_type),
         }
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -123,9 +119,7 @@ class DeviSmartClimate(DeviSmartEntity, ClimateEntity):
         if self.state_data.mode == MODE_OFF:
             # Setting a temperature while off: switch to manual so the value is meaningful.
             await self._run(self.coordinator.device.set_mode(MODE_MANUAL))
-            await self._run(
-                self.coordinator.device.set_setpoint("setpoint_manual", float(temp))
-            )
+            await self._run(self.coordinator.device.set_setpoint("setpoint_manual", float(temp)))
             return
         await self._run(self.coordinator.device.set_target_temperature(float(temp)))
 

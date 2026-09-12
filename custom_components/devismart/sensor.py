@@ -57,11 +57,7 @@ SENSORS: tuple[DeviSensorDescription, ...] = (
         translation_key="control_state",
         device_class=SensorDeviceClass.ENUM,
         options=[c.name.lower() for c in ControlState],
-        value=lambda s: (
-            s.control_state_name
-            if s.control_state in ControlState._value2member_map_
-            else None
-        ),
+        value=lambda s: s.control_state_name if s.control_state in ControlState._value2member_map_ else None,
     ),
     DeviSensorDescription(
         key="energy_7d",
@@ -124,15 +120,12 @@ SENSORS: tuple[DeviSensorDescription, ...] = (
 )
 
 
-async def async_setup_entry(
-    hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback
-) -> None:
+async def async_setup_entry(hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback) -> None:
     add(
         DeviSmartSensor(c, d)
         for c in entry.runtime_data.coordinators
         for d in SENSORS
-        if d.enabled(c.data)
-        or not c.data.connected  # keep energy sensors if the dump hasn't arrived yet
+        if d.enabled(c.data) or not c.data.connected  # keep energy sensors if the dump hasn't arrived yet
     )
 
 
