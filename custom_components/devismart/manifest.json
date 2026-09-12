@@ -1,0 +1,14 @@
+{
+  "domain": "devismart",
+  "name": "DEVIreg Smart",
+  "codeowners": ["@narolski"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/narolski/devismart",
+  "integration_type": "hub",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/narolski/devismart/issues",
+  "loggers": ["custom_components.devismart", "pydevismart"],
+  "requirements": ["pynacl>=1.5.0"],
+  "version": "0.1.0"
+}

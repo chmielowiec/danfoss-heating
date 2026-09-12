@@ -1,0 +1,165 @@
+"""Home Assistant integration tests against the in-process fake grid."""
+
+from __future__ import annotations
+
+import asyncio
+from unittest.mock import patch
+
+import pytest
+from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
+    ATTR_PRESET_MODE,
+    DOMAIN as CLIMATE_DOMAIN,
+    SERVICE_SET_HVAC_MODE,
+    SERVICE_SET_PRESET_MODE,
+    SERVICE_SET_TEMPERATURE,
+    HVACAction,
+    HVACMode,
+)
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.devismart.const import (
+    CONF_HOUSE_NAME,
+    CONF_HOUSE_PEER_ID,
+    CONF_OTP,
+    CONF_PRIVATE_KEY,
+    CONF_ROOMS,
+    CONF_USER_NAME,
+    DOMAIN,
+)
+from custom_components.devismart.pydevismart import crypto
+from custom_components.devismart.pydevismart.discovery import HouseConfig, Room
+from custom_components.devismart.pydevismart.errors import PairingError
+from custom_components.devismart.pydevismart.sdg.grid import Endpoint
+
+from .fake_grid import FakeGrid
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture(autouse=True)
+def auto_enable_custom_integrations(enable_custom_integrations):
+    yield
+
+
+@pytest.fixture
+async def fake():
+    g = FakeGrid()
+    await g.start()
+    with patch("custom_components.devismart.pydevismart.manager.DANFOSS_GRID", (Endpoint("127.0.0.1", g.grid_port),)):
+        yield g
+    await g.stop()
+
+
+def _entry(fake: FakeGrid) -> MockConfigEntry:
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Test house",
+        unique_id="house-1",
+        data={
+            CONF_PRIVATE_KEY: crypto.create_private_key().hex(),
+            CONF_USER_NAME: "HA",
+            CONF_HOUSE_NAME: "Test house",
+            CONF_HOUSE_PEER_ID: None,
+            CONF_ROOMS: [{"name": "Bathroom", "peer_id": fake.device_pk.hex()}],
+        },
+    )
+
+
+async def _setup(hass: HomeAssistant, fake: FakeGrid) -> MockConfigEntry:
+    entry = _entry(fake)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_setup_entities_and_services(hass: HomeAssistant, fake: FakeGrid):
+    entry = await _setup(hass, fake)
+    climate = hass.states.get("climate.bathroom")
+    assert climate is not None, [s.entity_id for s in hass.states.async_all()]
+    assert climate.state == HVACMode.HEAT
+    assert climate.attributes["current_temperature"] == 22.1
+    assert climate.attributes["temperature"] == 23.0
+    assert climate.attributes["preset_mode"] == "schedule"
+    assert climate.attributes["hvac_action"] == HVACAction.HEATING
+    assert hass.states.get("sensor.bathroom_floor_temperature").state == "24.5"
+    assert hass.states.get("sensor.bathroom_energy_last_7_days").state == "5.0"
+    assert hass.states.get("binary_sensor.bathroom_heating").state == "on"
+    assert hass.states.get("select.bathroom_control_mode").state == "schedule"
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_PRESET_MODE,
+        {ATTR_ENTITY_ID: "climate.bathroom", ATTR_PRESET_MODE: "manual"},
+        blocking=True,
+    )
+    await asyncio.sleep(0.3)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.bathroom").attributes["preset_mode"] == "manual"
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_TEMPERATURE,
+        {ATTR_ENTITY_ID: "climate.bathroom", ATTR_TEMPERATURE: 19.5},
+        blocking=True,
+    )
+    await asyncio.sleep(0.3)
+    await hass.async_block_till_done()
+    assert hass.states.get("climate.bathroom").attributes["temperature"] == 19.5
+    assert hass.states.get("number.bathroom_manual_setpoint").state == "19.5"
+
+    await hass.services.async_call(
+        CLIMATE_DOMAIN,
+        SERVICE_SET_HVAC_MODE,
+        {ATTR_ENTITY_ID: "climate.bathroom", ATTR_HVAC_MODE: HVACMode.OFF},
+        blocking=True,
+    )
+    await asyncio.sleep(0.3)
+    await hass.async_block_till_done()
+    st = hass.states.get("climate.bathroom")
+    assert st.state == HVACMode.OFF and st.attributes["hvac_action"] == HVACAction.OFF
+
+    # Kill the grid: entities go unavailable, then recover without any HA reload
+    await fake.kill_grid_connections()
+    for _ in range(50):
+        await asyncio.sleep(0.1)
+        if hass.states.get("climate.bathroom").state == STATE_UNAVAILABLE:
+            break
+    assert hass.states.get("climate.bathroom").state == STATE_UNAVAILABLE
+    for _ in range(150):
+        await asyncio.sleep(0.1)
+        await hass.async_block_till_done()
+        if hass.states.get("climate.bathroom").state != STATE_UNAVAILABLE:
+            break
+    assert hass.states.get("climate.bathroom").state == HVACMode.OFF
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_config_flow_pairing(hass: HomeAssistant, fake: FakeGrid):
+    house = HouseConfig("My flat", None, (Room("Bathroom", fake.device_pk.hex()),))
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.FORM
+
+    with patch("custom_components.devismart.config_flow.pair_and_fetch_config", side_effect=PairingError("nope")):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_USER_NAME: "HA", CONF_OTP: "123-456-789"}
+        )
+    assert result["type"] is FlowResultType.FORM and result["errors"] == {"base": "invalid_otp"}
+
+    with patch("custom_components.devismart.config_flow.pair_and_fetch_config", return_value=house):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_USER_NAME: "HA", CONF_OTP: "123456789"}
+        )
+        await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "My flat"
+    assert result["data"][CONF_ROOMS] == [{"name": "Bathroom", "peer_id": fake.device_pk.hex()}]
+    assert len(result["data"][CONF_PRIVATE_KEY]) == 64
+    assert hass.states.get("climate.bathroom") is not None
