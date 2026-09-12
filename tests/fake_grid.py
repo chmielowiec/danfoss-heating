@@ -133,6 +133,10 @@ class FakeThermostat:
             dom.Msg.MDG_CONNECTED_TO_SERVER: bytes([1]),
             dom.Msg.WIFI_CONNECTED_STRENGTH: struct.pack("<h", -51),
             dom.Msg.LOG_ENERGY_CONSUMPTION_7DAYS: struct.pack("<I", 3600 * 5),
+            # Mon-Fri 06:00-08:00 + 16:00-22:30, Sat/Sun 07:00-22:30 (from the ha-devi-mqtt sample)
+            dom.Msg.SCHEDULER_WEEK: bytes([28])
+            + bytes.fromhex("868890d6868890d6868890d6868890d6868890d687d6000087d60000"),
+            dom.Msg.SCHEDULER_WEEK_2: bytes([42]) + bytes(42),
         }
         self.writes: list[tuple[int, bytes]] = []
 

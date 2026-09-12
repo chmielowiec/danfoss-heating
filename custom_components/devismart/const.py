@@ -21,6 +21,11 @@ PLATFORMS = ["climate", "sensor", "binary_sensor", "switch", "number", "select"]
 # preset names shown in HA; keep the DEVI app vocabulary
 PRESET_SCHEDULE = "schedule"
 PRESET_MANUAL = "manual"
-PRESET_OVERRIDE = "override"
 PRESET_VACATION = "vacation"
 PRESET_FROST = "frost_protection"
+SERVICE_BOOST = "boost"
+SERVICE_CANCEL_BOOST = "cancel_boost"
+CONF_PEER_ID = "peer_id"
+CONF_NAME_ROOM = "name"
+SERVICE_SET_SCHEDULE = "set_schedule"
+SERVICE_GET_SCHEDULE = "get_schedule"

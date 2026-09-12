@@ -32,24 +32,92 @@ All thermostats in the shared house are added, each as a device with:
 
 | Platform | Entities |
 |---|---|
-| climate | thermostat (heat/off, presets schedule/manual/override/vacation/frost protection, target temperature, heating/idle action) |
+| climate | thermostat (heat/off, presets schedule/manual/home/away/vacation/frost protection, target temperature, heating/idle action) |
 | sensor | floor temperature, room temperature, control state, energy 7 d / 30 d / total, heating time, relay switch count, Wi-Fi signal |
 | binary_sensor | heating, window open, cloud connected, floor sensor connected, 4 alarm flags, breakout tab |
 | switch | minimum floor temperature, open-window detection, forecast, screen lock |
 | number | comfort/economy/manual/vacation/frost setpoints, min/max floor temperature, display brightness |
 | select | control mode |
 
+### Automating the thermostat
+
+Everything the app can do is exposed as entities and services, so ordinary HA automations work:
+
+| Goal | How |
+|---|---|
+| Follow the weekly schedule | `climate.set_preset_mode` → `schedule` |
+| Force comfort now, until the next scheduled change | preset `home` (the thermostat's "override") |
+| Force economy (cheap-hours / nobody home) | preset `away` = manual mode at the economy setpoint |
+| Fixed temperature | preset `manual` + `climate.set_temperature`, or `number.<room>_manual_setpoint` |
+| Frost protection / off | preset `frost_protection` / `climate.turn_off` |
+| Heat hard for a while, then go back | `devismart.boost` (temperature + duration), `devismart.cancel_boost` |
+| Change comfort/economy levels themselves | `number.<room>_comfort_at_home_setpoint`, `number.<room>_economy_asleep_away_setpoint` |
+| Rewrite the weekly schedule | `devismart.set_schedule`, read with `devismart.get_schedule` or the climate `schedule` attribute |
+
+Electricity price example (cheap hours → comfort, expensive → economy):
+
+```yaml
+automation:
+  - alias: Floor heating follows electricity price
+    trigger:
+      - platform: state
+        entity_id: sensor.electricity_price_level
+    action:
+      - choose:
+          - conditions: "{{ trigger.to_state.state == 'cheap' }}"
+            sequence:
+              - service: climate.set_preset_mode
+                target: {entity_id: climate.lazienka}
+                data: {preset_mode: home}
+          - conditions: "{{ trigger.to_state.state == 'expensive' }}"
+            sequence:
+              - service: climate.set_preset_mode
+                target: {entity_id: climate.lazienka}
+                data: {preset_mode: away}
+        default:
+          - service: climate.set_preset_mode
+            target: {entity_id: climate.lazienka}
+            data: {preset_mode: schedule}
+```
+
+After a shower (humidity spike) example:
+
+```yaml
+  - alias: Warm bathroom floor after shower
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.czujnik_wilgotnosci_wilgotnosc
+        above: 75
+    action:
+      - service: devismart.boost
+        target: {entity_id: climate.lazienka}
+        data: {temperature: 27, duration: "00:45:00"}
+```
+
+Weekly schedule (up to 5 "at home" periods per day, 30-minute steps; days omitted = economy all day):
+
+```yaml
+service: devismart.set_schedule
+target: {entity_id: climate.lazienka}
+data:
+  schedule:
+    mon: ["06:00-08:00", "16:00-22:30"]
+    tue: ["06:00-08:00", "16:00-22:30"]
+    wed: ["06:00-08:00", "16:00-22:30"]
+    thu: ["06:00-08:00", "16:00-22:30"]
+    fri: ["06:00-08:00", "16:00-22:30"]
+    sat: ["07:00-22:30"]
+    sun: ["07:00-22:30"]
+```
+
+Boost state lives in HA memory: if HA restarts mid-boost the thermostat stays in manual mode at the boost temperature until you change it.
+
 ### Migrating from ha-devi-mqtt
 
 Your existing `devi_config.json` already contains a paired private key and the thermostat peer IDs, so
-you do not need to pair again. Copy the file next to this repo and run:
-
-```
-python -m pydevismart monitor --config devi_config.json --duration 20
-```
-
-to confirm live data, then add the integration through the UI (pairing) or import the file by calling the
-`devismart` config flow with source `import` and the JSON contents (developer tooling).
+you do not need to pair again (and the app's "sending settings is not possible" error is avoided).
+In the config flow choose **Use an existing key** and paste `privateKey` and `rooms[].devicePeerID`.
+The flow connects to the thermostat to verify the key before creating the entry.
 
 ## Library / CLI
 
@@ -86,5 +154,5 @@ real Danfoss grid.
 ## Limitations
 
 * The thermostat has no LAN API; all traffic goes through Danfoss's grid servers (same as the app).
-* Weekly schedule editing is not exposed yet (read/write of the raw schedule is straightforward to add).
+* Vacation periods with explicit start/end dates are not exposed (the `vacation` preset starts one immediately).
 * Danfoss Icon controllers are not supported.

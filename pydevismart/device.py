@@ -22,6 +22,7 @@ from typing import Any
 from . import dominion as dom
 from .dominion import Alarm, ControlModeCmd, ControlState, Msg, RegulationType
 from .errors import ConnectionClosed, DeviSmartError, NotConnected, ProtocolError
+from .schedule import PART1_LEN, PART2_LEN, WeekSchedule
 from .sdg.grid import GridConnection
 from .sdg.peer import PeerConnection
 
@@ -127,6 +128,7 @@ class DeviceState:
     relay_switch_count: int | None = None
     system_runtime_s: int | None = None
     device_time: datetime | None = None
+    schedule: WeekSchedule | None = None
 
     # ------------------------------------------------------------ derived
     @property
@@ -214,6 +216,8 @@ class DeviSmartDevice:
         self._first_state = asyncio.Event()
         self._pending_reads: set[int] = set()
         self._stopping = False
+        self._sched_part1: bytes | None = None
+        self._sched_part2: bytes | None = None
 
     # ------------------------------------------------------------ lifecycle
     def add_listener(self, cb: Listener) -> Callable[[], None]:
@@ -432,6 +436,16 @@ class DeviSmartDevice:
             ch["relay_switch_count"] = p.u32()
         elif code == Msg.SYSTEM_RUNTIME_INFO_SYSTEM_RUNTIME:
             ch["system_runtime_s"] = p.u32()
+        elif code in (Msg.SCHEDULER_WEEK, Msg.SCHEDULER_WEEK_2):
+            data = p.array()
+            if code == Msg.SCHEDULER_WEEK and len(data) == PART1_LEN:
+                self._sched_part1 = data
+            elif code == Msg.SCHEDULER_WEEK_2 and len(data) == PART2_LEN:
+                self._sched_part2 = data
+            else:
+                raise ProtocolError(f"unexpected schedule part length {len(data)}")
+            if self._sched_part1 is not None and self._sched_part2 is not None:
+                ch["schedule"] = WeekSchedule.from_parts(self._sched_part1, self._sched_part2)
         elif code == Msg.SYSTEM_WIZARD_INFO:
             wi = p.wizard_info()
             ch["regulation_type"] = wi.regulation_type
@@ -536,6 +550,13 @@ class DeviSmartDevice:
             buf += dom.write_u8(Msg.SCHEDULER_CONTROL_MODE, ControlModeCmd.OFF_STATE_ON)
         await self._write_and_confirm(bytes(buf), [Msg.SCHEDULER_CONTROL_INFO])
 
+    async def set_manual(self, temperature: float) -> None:
+        """Switch to manual mode and set its setpoint in one go."""
+        temperature = self._check_temp(temperature)
+        if self.state.mode != MODE_MANUAL:
+            await self.set_mode(MODE_MANUAL)
+        await self.set_setpoint("setpoint_manual", temperature)
+
     async def set_switch(self, name: str, on: bool) -> None:
         codes = {
             "min_floor_enabled": Msg.SCHEDULER_SETPOINT_FLOOR_COMFORT_ENABLED,
@@ -547,6 +568,15 @@ class DeviSmartDevice:
         if code is None:
             raise ValueError(f"unknown switch {name}")
         await self._write_and_confirm(dom.write_bool(code, on), [code])
+
+    async def set_schedule(self, schedule: WeekSchedule) -> None:
+        """Replace the weekly "at home" schedule (both halves), then read it back."""
+        part1, part2 = schedule.to_parts()
+        self._sched_part1 = self._sched_part2 = None
+        await self._write_and_confirm(
+            dom.write_array(Msg.SCHEDULER_WEEK, part1) + dom.write_array(Msg.SCHEDULER_WEEK_2, part2),
+            [Msg.SCHEDULER_WEEK, Msg.SCHEDULER_WEEK_2],
+        )
 
     async def set_brightness(self, value: int) -> None:
         if not 10 <= value <= 100:

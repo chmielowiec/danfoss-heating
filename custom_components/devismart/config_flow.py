@@ -12,6 +12,7 @@ from .const import (
     CONF_HOUSE_NAME,
     CONF_HOUSE_PEER_ID,
     CONF_OTP,
+    CONF_PEER_ID,
     CONF_PRIVATE_KEY,
     CONF_ROOMS,
     CONF_USER_NAME,
@@ -20,18 +21,38 @@ from .const import (
     ROOM_PEER_ID,
 )
 from .pydevismart import crypto
+from .pydevismart.device import DeviSmartDevice
 from .pydevismart.discovery import pair_and_fetch_config
 from .pydevismart.errors import GridError, PairingError, PeerRefused
 from .pydevismart.manager import GridManager
 
 _LOGGER = logging.getLogger(__name__)
 
-STEP_USER = vol.Schema(
+STEP_PAIR = vol.Schema(
     {
         vol.Required(CONF_USER_NAME, default="Home Assistant"): str,
         vol.Required(CONF_OTP): str,
     }
 )
+STEP_MANUAL = vol.Schema(
+    {
+        vol.Required(CONF_PRIVATE_KEY): str,
+        vol.Required(CONF_PEER_ID): str,
+        vol.Required("name", default="Thermostat"): str,
+        vol.Optional(CONF_HOUSE_NAME, default=""): str,
+    }
+)
+_HEX64 = 64
+
+
+def _hex_key(value: str) -> bytes | None:
+    value = value.strip().lower()
+    if len(value) != _HEX64:
+        return None
+    try:
+        return bytes.fromhex(value)
+    except ValueError:
+        return None
 
 
 class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -48,6 +69,50 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
         return self._manager
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="user", menu_options=["pair", "manual"])
+
+    async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Create an entry from an already-paired key (e.g. ha-devi-mqtt's devi_config.json)."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            key = _hex_key(user_input[CONF_PRIVATE_KEY])
+            peer = _hex_key(user_input[CONF_PEER_ID])
+            if key is None or peer is None:
+                errors["base"] = "invalid_key"
+            else:
+                manager = GridManager(key)
+                try:
+                    await manager.grid()
+                    # Prove the key actually reaches this thermostat before creating the entry.
+                    dev = DeviSmartDevice(manager.grid, peer, name=user_input["name"])
+                    await dev.start()
+                    ok = await dev.wait_for_state(20)
+                    await dev.stop()
+                    if not ok:
+                        errors["base"] = "cannot_connect_device"
+                except GridError:
+                    errors["base"] = "cannot_connect"
+                except Exception:  # noqa: BLE001
+                    _LOGGER.exception("Unexpected error validating key")
+                    errors["base"] = "unknown"
+                finally:
+                    await manager.close()
+            if not errors:
+                await self.async_set_unique_id(crypto.public_key(key).hex())
+                self._abort_if_unique_id_configured()
+                return self.async_create_entry(
+                    title=user_input[CONF_HOUSE_NAME] or "DEVIreg Smart",
+                    data={
+                        CONF_PRIVATE_KEY: key.hex(),
+                        CONF_USER_NAME: "imported",
+                        CONF_HOUSE_NAME: user_input[CONF_HOUSE_NAME],
+                        CONF_HOUSE_PEER_ID: None,
+                        CONF_ROOMS: [{ROOM_NAME: user_input["name"], ROOM_PEER_ID: peer.hex()}],
+                    },
+                )
+        return self.async_show_form(step_id="manual", data_schema=STEP_MANUAL, errors=errors)
+
+    async def async_step_pair(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
@@ -78,7 +143,7 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
                         CONF_ROOMS: [{ROOM_NAME: r.name, ROOM_PEER_ID: r.peer_id} for r in house.rooms],
                     },
                 )
-        return self.async_show_form(step_id="user", data_schema=STEP_USER, errors=errors)
+        return self.async_show_form(step_id="pair", data_schema=STEP_PAIR, errors=errors)
 
     async def async_step_import(self, data: dict[str, Any]) -> ConfigFlowResult:
         """Import an existing ha-devi-mqtt devi_config.json (privateKey, rooms[].devicePeerID)."""

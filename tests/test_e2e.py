@@ -177,3 +177,29 @@ async def test_grid_survives_quiet_periods_longer_than_socket_timeout(fake):
     await asyncio.sleep(3.5)
     assert grid.connected, grid.closed.result() if grid.closed.done() else None
     await mgr.close()
+
+
+async def test_schedule_read_and_write(fake):
+    from pydevismart.schedule import WeekSchedule
+
+    mgr = _manager(fake)
+    dev = DeviSmartDevice(mgr.grid, fake.device_pk, name="bath", backoff_min=0.2)
+    await dev.start()
+    assert await dev.wait_for_state(5)
+    for _ in range(20):
+        if dev.state.schedule is not None:
+            break
+        await asyncio.sleep(0.1)
+    assert dev.state.schedule.to_dict()["mon"] == ["06:00-08:00", "16:00-22:30"]
+
+    new = WeekSchedule.from_dict({"mon": ["05:00-07:30", "18:00-23:00", "23:30-24:00"], "sat": ["08:00-20:00"]})
+    await dev.set_schedule(new)
+    for _ in range(30):
+        await asyncio.sleep(0.1)
+        if dev.state.schedule == new:
+            break
+    assert dev.state.schedule == new
+    codes = [c for c, _ in fake.thermostat.writes]
+    assert dom.Msg.SCHEDULER_WEEK in codes and dom.Msg.SCHEDULER_WEEK_2 in codes
+    await dev.stop()
+    await mgr.close()

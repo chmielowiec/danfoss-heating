@@ -2,18 +2,37 @@
   "config": {
     "step": {
       "user": {
+        "title": "Add DEVIreg Smart",
+        "menu_options": {
+          "pair": "Pair with a code from the DEVI Smart app",
+          "manual": "Use an existing key (from ha-devi-mqtt devi_config.json)"
+        }
+      },
+      "pair": {
         "title": "Pair with the DEVI Smart app",
-        "description": "In the DEVI Smart app open Settings → Share house and generate a code. Enter it below within a few minutes. The first code sometimes fails; simply generate a new one and try again.",
+        "description": "In the DEVI Smart app open Settings → Share house and generate a code. Enter it below within a minute. If the app shows 'sending settings is not possible', go back, open Share house again for a new code and retry, or use the existing-key option instead.",
         "data": {
           "user_name": "Name shown in the app's paired devices list",
           "otp": "One-time code from the app"
+        }
+      },
+      "manual": {
+        "title": "Use an existing key",
+        "description": "Copy the values from devi_config.json of the ha-devi-mqtt add-on. The thermostat must already be paired with this key.",
+        "data": {
+          "private_key": "Private key (privateKey, 64 hex characters)",
+          "peer_id": "Thermostat peer ID (rooms[].devicePeerID, 64 hex characters)",
+          "name": "Thermostat name",
+          "house_name": "House name"
         }
       }
     },
     "error": {
       "invalid_otp": "Pairing was refused. The code is wrong or expired; generate a new one in the app.",
       "cannot_connect": "Could not reach the Danfoss grid servers. Check the internet connection.",
-      "unknown": "Unexpected error, see the log."
+      "unknown": "Unexpected error, see the log.",
+      "invalid_key": "The private key and the peer ID must each be 64 hexadecimal characters.",
+      "cannot_connect_device": "Connected to the grid, but the thermostat did not answer. Check the peer ID and that this key is paired with it."
     },
     "abort": {
       "already_configured": "This house is already configured.",
@@ -28,9 +47,10 @@
             "state": {
               "schedule": "Schedule",
               "manual": "Manual",
-              "override": "Override until next period",
               "vacation": "Vacation",
-              "frost_protection": "Frost protection (pause)"
+              "frost_protection": "Frost protection (pause)",
+              "home": "Home (comfort until next scheduled change)",
+              "away": "Away (economy setpoint, manual)"
             }
           }
         }
@@ -50,14 +70,30 @@
       }
     },
     "sensor": {
-      "temperature_floor": {"name": "Floor temperature"},
-      "temperature_room": {"name": "Room temperature"},
-      "wifi_strength": {"name": "Wi-Fi signal"},
-      "energy_7d": {"name": "Energy last 7 days"},
-      "energy_30d": {"name": "Energy last 30 days"},
-      "energy_total": {"name": "Energy total"},
-      "relay_on_time_total": {"name": "Heating time total"},
-      "relay_switch_count": {"name": "Relay switch count"},
+      "temperature_floor": {
+        "name": "Floor temperature"
+      },
+      "temperature_room": {
+        "name": "Room temperature"
+      },
+      "wifi_strength": {
+        "name": "Wi-Fi signal"
+      },
+      "energy_7d": {
+        "name": "Energy last 7 days"
+      },
+      "energy_30d": {
+        "name": "Energy last 30 days"
+      },
+      "energy_total": {
+        "name": "Energy total"
+      },
+      "relay_on_time_total": {
+        "name": "Heating time total"
+      },
+      "relay_switch_count": {
+        "name": "Relay switch count"
+      },
       "control_state": {
         "name": "Control state",
         "state": {
@@ -74,31 +110,93 @@
       }
     },
     "binary_sensor": {
-      "heating": {"name": "Heating"},
-      "window_open": {"name": "Window open"},
-      "cloud_connected": {"name": "Cloud connected"},
-      "floor_sensor_connected": {"name": "Floor sensor connected"},
-      "alarm_disconnected": {"name": "Sensor disconnected"},
-      "alarm_short_circuited": {"name": "Sensor short circuit"},
-      "alarm_overheat": {"name": "Overheat"},
-      "alarm_unrecoverable": {"name": "Unrecoverable error"},
-      "breakout": {"name": "Breakout tab removed"}
+      "heating": {
+        "name": "Heating"
+      },
+      "window_open": {
+        "name": "Window open"
+      },
+      "cloud_connected": {
+        "name": "Cloud connected"
+      },
+      "floor_sensor_connected": {
+        "name": "Floor sensor connected"
+      },
+      "alarm_disconnected": {
+        "name": "Sensor disconnected"
+      },
+      "alarm_short_circuited": {
+        "name": "Sensor short circuit"
+      },
+      "alarm_overheat": {
+        "name": "Overheat"
+      },
+      "alarm_unrecoverable": {
+        "name": "Unrecoverable error"
+      },
+      "breakout": {
+        "name": "Breakout tab removed"
+      }
     },
     "switch": {
-      "min_floor_enabled": {"name": "Minimum floor temperature"},
-      "window_detection": {"name": "Open window detection"},
-      "forecast": {"name": "Forecast"},
-      "screen_lock": {"name": "Screen lock"}
+      "min_floor_enabled": {
+        "name": "Minimum floor temperature"
+      },
+      "window_detection": {
+        "name": "Open window detection"
+      },
+      "forecast": {
+        "name": "Forecast"
+      },
+      "screen_lock": {
+        "name": "Screen lock"
+      }
     },
     "number": {
-      "setpoint_comfort": {"name": "Comfort (at home) setpoint"},
-      "setpoint_economy": {"name": "Economy (asleep/away) setpoint"},
-      "setpoint_manual": {"name": "Manual setpoint"},
-      "setpoint_away": {"name": "Vacation setpoint"},
-      "setpoint_frost_protection": {"name": "Frost protection setpoint"},
-      "setpoint_min_floor": {"name": "Minimum floor temperature"},
-      "setpoint_max_floor": {"name": "Maximum floor temperature"},
-      "brightness": {"name": "Display brightness"}
+      "setpoint_comfort": {
+        "name": "Comfort (at home) setpoint"
+      },
+      "setpoint_economy": {
+        "name": "Economy (asleep/away) setpoint"
+      },
+      "setpoint_manual": {
+        "name": "Manual setpoint"
+      },
+      "setpoint_away": {
+        "name": "Vacation setpoint"
+      },
+      "setpoint_frost_protection": {
+        "name": "Frost protection setpoint"
+      },
+      "setpoint_min_floor": {
+        "name": "Minimum floor temperature"
+      },
+      "setpoint_max_floor": {
+        "name": "Maximum floor temperature"
+      },
+      "brightness": {
+        "name": "Display brightness"
+      }
+    }
+  },
+  "services": {
+    "boost": {
+      "name": "Boost",
+      "description": "Heat at the given temperature in manual mode for a while, then return to the previous mode and manual setpoint (for example after a shower).",
+      "fields": {
+        "temperature": {
+          "name": "Temperature",
+          "description": "Target temperature in °C."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "How long to boost, e.g. 00:45:00."
+        }
+      }
+    },
+    "cancel_boost": {
+      "name": "Cancel boost",
+      "description": "End a running boost early and restore the previous mode."
     }
   }
 }

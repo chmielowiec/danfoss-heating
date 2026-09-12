@@ -12,6 +12,7 @@ from .errors import (
     PeerRefused,
     ProtocolError,
 )
+from .schedule import Period, WeekSchedule
 from .sdg.grid import GridConnection
 
 __version__ = "0.1.0"
@@ -26,6 +27,8 @@ __all__ = [
     "HouseConfig",
     "NotConnected",
     "PairingError",
+    "Period",
+    "WeekSchedule",
     "PeerRefused",
     "ProtocolError",
     "Room",
