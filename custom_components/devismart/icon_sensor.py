@@ -1,4 +1,4 @@
-"""Optional diagnostic measurements reported by Icon rooms."""
+"""Values reported by Icon rooms."""
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory

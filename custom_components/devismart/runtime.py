@@ -20,9 +20,9 @@ from .devireg_binary_sensor import async_add_devismart_binary_sensors
 from .devireg_climate import async_add_devismart_climate
 from .devireg_number import async_add_devismart_numbers
 from .devireg_sensor import async_add_devismart_sensors
-from .icon_binary_sensor import IconHeatingSensor, IconRoomCommunicationProblem
+from .icon_binary_sensor import IconControllerConnectivity, IconHeatingSensor, IconRoomCommunicationProblem
 from .icon_climate import IconClimate
-from .icon_entity import async_add_icon_rooms
+from .icon_entity import async_add_icon_rooms, async_register_icon_controller
 from .icon_number import IconSetpointNumber
 from .icon_sensor import IconOutputDutyCycle
 from .pydevismart.icon import PRESETS, IconController
@@ -128,9 +128,11 @@ class IconRuntime(HeatingRuntime):
 
     def __init__(self, hass: HomeAssistant, entry: HeatingConfigEntry) -> None:
         super().__init__(hass, entry)
+        self.hass = hass
         self.icon = IconController(self.manager, bytes.fromhex(entry.data[CONF_PEER_ID]))
 
     async def async_start(self) -> None:
+        self.entry.async_on_unload(async_register_icon_controller(self.hass, self.entry.entry_id, self.icon))
         self.icon.start()
 
     async def async_stop(self) -> None:
@@ -140,6 +142,7 @@ class IconRuntime(HeatingRuntime):
         self.entry.async_on_unload(async_add_icon_rooms(self.icon, add, IconClimate))
 
     def setup_binary_sensors(self, add: AddEntitiesCallback) -> None:
+        add([IconControllerConnectivity(self.icon)])
         self.entry.async_on_unload(
             async_add_icon_rooms(self.icon, add, IconHeatingSensor, IconRoomCommunicationProblem)
         )
