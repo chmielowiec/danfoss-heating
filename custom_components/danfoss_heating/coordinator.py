@@ -8,7 +8,6 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-
 from pydanfoss_heating.device import DeviceState, DeviSmartDevice
 from pydanfoss_heating.manager import GridManager
 

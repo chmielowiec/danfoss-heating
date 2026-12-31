@@ -13,7 +13,6 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-
 from pydanfoss_heating.icon import PRESETS, IconController
 from pydanfoss_heating.manager import GridManager
 

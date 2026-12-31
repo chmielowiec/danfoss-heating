@@ -10,7 +10,6 @@ from homeassistant.components.number import (
 )
 from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-
 from pydanfoss_heating.device import MAX_TEMP, MIN_TEMP
 
 from .coordinator import DeviSmartCoordinator

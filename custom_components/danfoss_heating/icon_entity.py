@@ -7,7 +7,6 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-
 from pydanfoss_heating.icon import IconController, IconRoom
 
 from .const import DOMAIN

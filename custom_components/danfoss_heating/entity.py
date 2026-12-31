@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-
 from pydanfoss_heating.device import DeviceState
 
 from .coordinator import DeviSmartCoordinator
@@ -29,7 +28,6 @@ class DeviSmartEntity(CoordinatorEntity[DeviSmartCoordinator]):
     async def _run(self, coro) -> None:
         """Execute a device command, mapping library errors to HA errors."""
         from homeassistant.exceptions import HomeAssistantError
-
         from pydanfoss_heating.errors import DeviSmartError
 
         try:

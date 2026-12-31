@@ -9,7 +9,6 @@ from typing import Any
 import voluptuous as vol
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
-
 from pydanfoss_heating import crypto
 from pydanfoss_heating.device import DeviSmartDevice
 from pydanfoss_heating.discovery import pair_and_fetch_config, pair_and_fetch_icon_config

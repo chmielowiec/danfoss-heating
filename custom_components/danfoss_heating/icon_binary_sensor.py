@@ -3,7 +3,6 @@
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.device_registry import DeviceInfo
-
 from pydanfoss_heating.icon import ROOM_COMMUNICATION_LOST, IconController
 
 from .icon_entity import IconRoomEntity, icon_controller_identifier

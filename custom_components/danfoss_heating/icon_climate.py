@@ -9,7 +9,6 @@ from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.temperature import display_temp
-
 from pydanfoss_heating.errors import DeviSmartError
 from pydanfoss_heating.icon import MAX_TEMPERATURE, MIN_TEMPERATURE, PRESETS, IconController
 

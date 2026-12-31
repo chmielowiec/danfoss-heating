@@ -28,6 +28,11 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
+from pydanfoss_heating import crypto
+from pydanfoss_heating.discovery import HouseConfig, Room
+from pydanfoss_heating.dominion import CONFIG_PROTOCOL_NAME, HEADER, Msg, MsgClass, Packet
+from pydanfoss_heating.errors import GridError, PairingError, ProtocolError
+from pydanfoss_heating.sdg.grid import Endpoint
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.danfoss_heating.const import (
@@ -40,11 +45,6 @@ from custom_components.danfoss_heating.const import (
     CONF_USER_NAME,
     DOMAIN,
 )
-from pydanfoss_heating import crypto
-from pydanfoss_heating.discovery import HouseConfig, Room
-from pydanfoss_heating.dominion import CONFIG_PROTOCOL_NAME, HEADER, Msg, MsgClass, Packet
-from pydanfoss_heating.errors import GridError, PairingError, ProtocolError
-from pydanfoss_heating.sdg.grid import Endpoint
 
 from .fake_grid import FakeGrid, FakeThermostat
 

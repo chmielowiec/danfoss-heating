@@ -19,7 +19,6 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-
 from pydanfoss_heating.device import DeviceState
 from pydanfoss_heating.dominion import ControlState
 

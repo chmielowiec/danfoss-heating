@@ -2,7 +2,6 @@
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.const import PERCENTAGE, EntityCategory
-
 from pydanfoss_heating.icon import IconController
 
 from .icon_entity import IconRoomEntity

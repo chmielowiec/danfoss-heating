@@ -3,7 +3,6 @@
 from homeassistant.components.number import NumberDeviceClass, NumberEntity, NumberMode
 from homeassistant.const import EntityCategory, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
-
 from pydanfoss_heating.errors import DeviSmartError
 from pydanfoss_heating.icon import MAX_TEMPERATURE, MIN_TEMPERATURE, IconController
 

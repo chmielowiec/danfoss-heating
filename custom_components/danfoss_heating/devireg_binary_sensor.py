@@ -12,7 +12,6 @@ from homeassistant.components.binary_sensor import (
 )
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-
 from pydanfoss_heating.device import DeviceState
 from pydanfoss_heating.dominion import Alarm
 

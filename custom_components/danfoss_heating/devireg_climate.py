@@ -23,7 +23,6 @@ from homeassistant.helpers import entity_platform
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
-
 from pydanfoss_heating.device import (
     MAX_TEMP,
     MIN_TEMP,

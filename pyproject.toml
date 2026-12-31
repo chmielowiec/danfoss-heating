@@ -5,3 +5,7 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "UP", "I"]
 ignore = ["E501", "B905"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components"]
+known-third-party = ["pydanfoss_heating"]
