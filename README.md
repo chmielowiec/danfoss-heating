@@ -1,8 +1,8 @@
-# DEVIreg Smart for Home Assistant (pure Python)
+# Danfoss Heating for Home Assistant (pure Python)
 
 ## Danfoss Icon support in this fork
 
-Install `chmielowiec/devismart` as a custom integration from its default branch.
+Install `chmielowiec/danfoss-heating` as a custom integration from its default branch.
 In **Settings → Devices & services → Add integration**,
 select **Danfoss Heating → Danfoss Icon (use an existing paired key)**.
 
@@ -43,7 +43,7 @@ reliability:
 
 ## Install (HACS)
 
-1. HACS → Integrations → ⋮ → Custom repositories → add `https://github.com/narolski/devismart` (Integration).
+1. HACS → Integrations → ⋮ → Custom repositories → add `https://github.com/chmielowiec/danfoss-heating` (Integration).
 2. Install **DEVIreg Smart**, restart Home Assistant.
 3. Settings → Devices & services → Add integration → **DEVIreg Smart**.
 4. In the DEVI Smart app: Settings → Share house → generate a code. Enter it in the flow.

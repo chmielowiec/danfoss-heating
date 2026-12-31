@@ -4,10 +4,10 @@
   "codeowners": ["@chmielowiec"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/chmielowiec/devismart",
+  "documentation": "https://github.com/chmielowiec/danfoss-heating",
   "integration_type": "hub",
   "iot_class": "cloud_push",
-  "issue_tracker": "https://github.com/chmielowiec/devismart/issues",
+  "issue_tracker": "https://github.com/chmielowiec/danfoss-heating/issues",
   "loggers": ["custom_components.devismart", "pydevismart"],
   "requirements": ["pynacl>=1.5.0"],
   "version": "0.2.0"
