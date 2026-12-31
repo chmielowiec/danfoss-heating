@@ -2,14 +2,14 @@
 
 ## Danfoss Icon support in this fork
 
-Install `chmielowiec/devismart` as a custom integration from the fork's
-`feature/danfoss-icon` branch. In **Settings → Devices & services → Add integration**,
+Install `chmielowiec/devismart` as a custom integration from its default branch.
+In **Settings → Devices & services → Add integration**,
 select **Danfoss Heating → Danfoss Icon (use an existing paired key)**.
 
-- Stop the old bridge before connecting with its identity.
+- Stop any other client that uses the same paired identity before connecting.
 - Enter the **existing paired private key** as 64 hex characters and the **Icon controller peer ID**
-  (not the bridge's public key) as 64 hex characters. From an `opensdg2mqtt` installation, these
-  are the binary `osdg_test_private_key.bin` encoded as hex and the configured Icon `peerId`, respectively.
+  (not the public key derived from the private key) as 64 hex characters. If your private key is
+  stored as a 32-byte binary file, encode it as hex before entering it.
 - Rooms appear automatically as `climate` entities. The integration supports reading room temperature,
   selecting Home/Away/Sleep presets, and changing the temperature for the active preset. Heating/cooling
   selection stays at the controller. Icon pairing with a one-time code is not implemented.
