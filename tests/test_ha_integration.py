@@ -22,9 +22,12 @@ from homeassistant.components.climate import (
 )
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.devismart.const import (
@@ -39,8 +42,8 @@ from custom_components.devismart.const import (
 )
 from custom_components.devismart.pydevismart import crypto
 from custom_components.devismart.pydevismart.discovery import HouseConfig, Room
-from custom_components.devismart.pydevismart.dominion import CONFIG_PROTOCOL_NAME, Packet
-from custom_components.devismart.pydevismart.errors import GridError, PairingError
+from custom_components.devismart.pydevismart.dominion import CONFIG_PROTOCOL_NAME, Msg, MsgClass, Packet
+from custom_components.devismart.pydevismart.errors import GridError, PairingError, ProtocolError
 from custom_components.devismart.pydevismart.sdg.grid import Endpoint
 from pydevismart.dominion import HEADER
 
@@ -66,11 +69,16 @@ async def fake():
 class FakeIcon(FakeThermostat):
     def _pkt(self, code: int) -> bytes:
         payload = self.values[code]
+        if code in (Msg.GLOBAL_HARDWAREREVISION, Msg.GLOBAL_SOFTWAREREVISION, Msg.GLOBAL_SOFTWAREBUILDREVISION):
+            return HEADER.pack(MsgClass.DEVICEGLOBAL, code, len(payload)) + payload
         return HEADER.pack(99, code, len(payload)) + payload
+
+    def initial_dump(self) -> bytes:
+        return b""  # Verify that Icon state and metadata are requested explicitly.
 
     def handle(self, data: bytes) -> bytes:
         # Only room zero is installed; ignore requests to other room classes.
-        return super().handle(data) if data[1] == 99 else b""
+        return super().handle(data) if data[1] in (MsgClass.DEVICEGLOBAL, 99) else b""
 
 
 async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssistant, fake: FakeGrid):
@@ -78,6 +86,7 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
     icon.values = {
         29250: b"\x05Salon",
         768: pack("<h", 2050),
+        816: pack("<h", 2000),
         4106: b"\x00",
         4115: b"\x01",
         1289: pack("<h", 2100),
@@ -85,6 +94,9 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
         1291: pack("<h", 1900),
         1008: b"\x00\x00",
         4144: b"\x80",
+        Msg.GLOBAL_HARDWAREREVISION: pack("<H", 0x0301),
+        Msg.GLOBAL_SOFTWAREREVISION: pack("<H", 0x0102),
+        Msg.GLOBAL_SOFTWAREBUILDREVISION: pack("<H", 127),
     }
     fake.thermostat = icon
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
@@ -106,6 +118,23 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
         assert state.attributes[ATTR_TEMPERATURE] == 21
 
         registry = er.async_get(hass)
+        devices = dr.async_get(hass)
+        hub_id = f"icon_{fake.device_pk.hex()}"
+        room_id = f"{hub_id}_0"
+        connection_id = registry.async_get_entity_id("binary_sensor", DOMAIN, f"{hub_id}_connectivity")
+        assert connection_id is not None
+        hub = devices.async_get(registry.async_get(connection_id).device_id)
+        assert hub is not None
+        assert (hub.sw_version, hub.hw_version) == ("1.2.127", "3.1")
+        room = devices.async_get(registry.async_get(state.entity_id).device_id)
+        assert room is not None and room.via_device_id == hub.id
+        assert hass.states.get(connection_id).state == "on"
+
+        assert state.attributes["reported_target_temperature"] == 20.0
+        await controller._handle_packet(Packet(99, 816, pack("<H", 0x8000)))
+        assert hass.states.get(state.entity_id).attributes["reported_target_temperature"] is None
+        assert hass.states.get(state.entity_id).attributes[ATTR_TEMPERATURE] == 21
+
         heating_id = registry.async_get_entity_id("binary_sensor", DOMAIN, f"icon_{fake.device_pk.hex()}_0_heating")
         assert heating_id is not None
         assert registry.async_get(heating_id).device_id == registry.async_get(state.entity_id).device_id
@@ -115,12 +144,12 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
         await controller._handle_packet(Packet(99, 4115, b"\x02"))
         assert hass.states.get(heating_id).state == "off"
 
-        room_id = f"icon_{fake.device_pk.hex()}_0"
         problem_id = registry.async_get_entity_id("binary_sensor", DOMAIN, f"{room_id}_communication_problem")
         assert problem_id is not None
         assert hass.states.get(problem_id).state == "off"
         await controller._handle_packet(Packet(99, 1008, b"\x01\x01"))
         assert hass.states.get(problem_id).state == "on"
+        assert hass.states.get(connection_id).state == "on"
         await controller._handle_packet(Packet(99, 1008, b"\x02\x01"))
         assert hass.states.get(problem_id).state == "unknown"
 
@@ -155,23 +184,69 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
             unsubscribe()
 
         confirmed.clear()
+        icon.values[816] = pack("<h", 2150)
 
         def check_active_setpoint() -> None:
-            if controller.rooms[0].target_temperature == 22:
+            room = controller.rooms[0]
+            if room.target_temperature == 22 and room.reported_target == 21.5:
                 confirmed.set()
 
         unsubscribe = controller.subscribe(check_active_setpoint)
+        second_pending = asyncio.Event()
+
+        @callback
+        def watch_second_request(event):
+            if event.data["new_state"].attributes.get(ATTR_TEMPERATURE) == 22.5:
+                second_pending.set()
+
+        untrack = async_track_state_change_event(hass, [state.entity_id], watch_second_request)
         try:
-            await hass.services.async_call(
-                CLIMATE_DOMAIN,
-                SERVICE_SET_TEMPERATURE,
-                {ATTR_ENTITY_ID: state.entity_id, ATTR_TEMPERATURE: 22},
-                blocking=True,
-            )
+            begun = asyncio.Event()
+            release = asyncio.Event()
+            set_temperature = controller.set_temperature_confirmed
+
+            async def delay_confirmation(number, temperature, *, preset):
+                if temperature == 22.5:
+                    assert hass.states.get(state.entity_id).attributes[ATTR_TEMPERATURE] == 22.5
+                    raise ProtocolError("Icon did not confirm the requested setpoint")
+                begun.set()
+                await release.wait()
+                await set_temperature(number, temperature, preset=preset)
+
+            async def set_climate_temperature(temperature):
+                await hass.services.async_call(
+                    CLIMATE_DOMAIN,
+                    SERVICE_SET_TEMPERATURE,
+                    {ATTR_ENTITY_ID: state.entity_id, ATTR_TEMPERATURE: temperature},
+                    blocking=True,
+                )
+
+            async def rejected_request():
+                with pytest.raises(HomeAssistantError, match="did not confirm"):
+                    await set_climate_temperature(22.5)
+
+            with patch.object(controller, "set_temperature_confirmed", side_effect=delay_confirmation):
+                async with asyncio.TaskGroup() as tasks:
+                    tasks.create_task(set_climate_temperature(22))
+                    await asyncio.wait_for(begun.wait(), 5)
+                    assert hass.states.get(state.entity_id).attributes[ATTR_TEMPERATURE] == 22
+                    assert controller.rooms[0].target_temperature == 21
+                    tasks.create_task(rejected_request())
+                    await asyncio.wait_for(second_pending.wait(), 5)
+                    assert controller.rooms[0].target_temperature == 21
+                    release.set()
             await asyncio.wait_for(confirmed.wait(), 5)
             assert (1289, pack("<h", 2200)) in icon.writes
+            assert hass.states.get(state.entity_id).attributes[ATTR_TEMPERATURE] == 22
+            assert hass.states.get(state.entity_id).attributes["reported_target_temperature"] == 21.5
         finally:
             unsubscribe()
+            untrack()
+
+        await controller.stop()
+        assert hass.states.get(connection_id).state == "off"
+        assert hass.states.get(problem_id).state == STATE_UNAVAILABLE
+        assert hass.states.get(state.entity_id).state == STATE_UNAVAILABLE
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id)
 

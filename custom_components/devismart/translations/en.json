@@ -135,6 +135,9 @@
       }
     },
     "binary_sensor": {
+      "icon_controller_connectivity": {
+        "name": "Connection"
+      },
       "icon_communication_problem": {
         "name": "Thermostat communication problem"
       },

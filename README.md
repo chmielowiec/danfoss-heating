@@ -17,6 +17,13 @@ select **Danfoss Heating**, then choose how to connect to the Icon controller.
   selecting Home/Away/Sleep presets, and changing the temperature for the active preset. Heating/cooling
   selection stays at the controller.
 - Each room also has a heating binary sensor based on the action reported by the controller.
+- The **Danfoss Icon Controller** device groups its rooms and shows the connection status and any
+  reported firmware and hardware versions. Use its connection sensor to tell a controller outage
+  apart from a single room's communication problem.
+- The climate control displays a requested setpoint immediately while the controller confirms it.
+  If the preset readback doesn't confirm the request, Home Assistant reads it again and falls back
+  to the last reported setpoint. The controller's separate target is visible as the read-only
+  `reported_target_temperature` attribute.
 - Separate Home, Away and Sleep numbers edit each preset without activating it. The communication
   diagnostic reports a room communication fault only when the controller supplies a known status.
   The slow-window output duty cycle (%) diagnostic is disabled by default; enable it per room if

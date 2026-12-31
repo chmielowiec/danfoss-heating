@@ -10,6 +10,7 @@ from math import isfinite
 from struct import pack
 
 from . import dominion
+from .dominion import Msg, MsgClass
 from .errors import DeviSmartError, GridError, ProtocolError
 from .manager import GridManager
 from .sdg.peer import PeerConnection
@@ -32,6 +33,7 @@ SETPOINTS = {"home": 1289, "away": 1290, "sleep": 1291}
 PRESET_BY_SETPOINT = {code: preset for preset, code in SETPOINTS.items()}
 MIN_TEMPERATURE = 5.0
 MAX_TEMPERATURE = 35.0
+SETPOINT_CONFIRM_TIMEOUT = 3.0
 
 
 @dataclass(frozen=True)
@@ -56,12 +58,22 @@ class IconController:
         self.rooms: dict[int, IconRoom] = {}
         self.available = False
         self.mode: str | None = None
+        self.hardware: str | None = None
+        self._firmware_version: str | None = None
+        self._firmware_build: int | None = None
         self.ready = asyncio.Event()
         self._listeners: list[Callable[[], None]] = []
         self._peer: PeerConnection | None = None
         self._task: asyncio.Task[None] | None = None
         self._send_lock = asyncio.Lock()
         self._command_lock = asyncio.Lock()
+        self._setpoint_waiters: dict[tuple[int, str], set[asyncio.Event]] = {}
+
+    @property
+    def firmware(self) -> str | None:
+        if self._firmware_version is not None and self._firmware_build is not None:
+            return f"{self._firmware_version}.{self._firmware_build}"
+        return self._firmware_version
 
     def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
         self._listeners.append(listener)
@@ -91,6 +103,8 @@ class IconController:
                 self.rooms = {number: IconRoom(number, room.name) for number, room in self.rooms.items()}
                 self.available = True
                 self._notify()
+                for code in (Msg.GLOBAL_HARDWAREREVISION, Msg.GLOBAL_SOFTWAREREVISION, Msg.GLOBAL_SOFTWAREBUILDREVISION):
+                    await self._send(MsgClass.DEVICEGLOBAL, code)
                 for msg_class in range(FIRST_ROOM, LAST_ROOM + 1):
                     await self._send(msg_class, ROOM_NAME)
                 while True:
@@ -108,6 +122,9 @@ class IconController:
                 self._peer = None
                 self.available = False
                 self.ready.clear()
+                for waiters in self._setpoint_waiters.values():
+                    for waiter in waiters:
+                        waiter.set()
                 self._notify()
                 if peer is not None:
                     await peer.close()
@@ -124,6 +141,9 @@ class IconController:
             await asyncio.sleep(0.1)
 
     async def _handle_packet(self, packet: dominion.Packet) -> None:
+        if packet.msg_class == MsgClass.DEVICEGLOBAL:
+            self._handle_device_info(packet)
+            return
         if not FIRST_ROOM <= packet.msg_class <= LAST_ROOM:
             return
         number = packet.msg_class - FIRST_ROOM
@@ -135,7 +155,7 @@ class IconController:
                 return
             self.rooms[number] = replace(room, name=name) if room else IconRoom(number, name)
             for requested in (
-                ROOM_TEMPERATURE, ROOM_PRESET, HEATING_STATE, *SETPOINTS.values(),
+                ROOM_TEMPERATURE, ROOM_PRESET, HEATING_STATE, ACTIVE_TARGET, *SETPOINTS.values(),
                 ROOM_ERROR_CODE, OUTPUT_DUTY_CYCLE_SLOW,
             ):
                 await self._send(packet.msg_class, requested)
@@ -159,6 +179,8 @@ class IconController:
                 self.mode = mode
             room = replace(room, mode=mode or room.mode, action={0: "idle", 1: "heating", 2: "cooling"}.get(state))
         elif code == ACTIVE_TARGET:
+            if len(packet.payload) < 2:
+                return
             room = replace(room, reported_target=packet.decimal())
         elif code == ROOM_ERROR_CODE:
             room = replace(room, error_code=packet.u16())
@@ -167,6 +189,8 @@ class IconController:
         elif code in PRESET_BY_SETPOINT:
             preset = PRESET_BY_SETPOINT[code]
             value = packet.decimal()
+            for waiter in self._setpoint_waiters.get((number, preset), ()):
+                waiter.set()
             room = replace(
                 room,
                 setpoints={**room.setpoints, preset: value},
@@ -174,11 +198,30 @@ class IconController:
             )
         else:
             return
-        if room == self.rooms[number]:
+        previous = self.rooms[number]
+        if room == previous:
             return
         self.rooms[number] = room
         if room.current_temperature is not None and room.target_temperature is not None:
             self.ready.set()
+        self._notify()
+        if previous.target_temperature is not None and (
+            room.preset != previous.preset or room.target_temperature != previous.target_temperature
+        ):
+            await self._send(packet.msg_class, ACTIVE_TARGET)
+
+    def _handle_device_info(self, packet: dominion.Packet) -> None:
+        if len(packet.payload) < 2:
+            return
+        match packet.msg_code:
+            case Msg.GLOBAL_HARDWAREREVISION:
+                self.hardware = packet.version()
+            case Msg.GLOBAL_SOFTWAREREVISION:
+                self._firmware_version = packet.version()
+            case Msg.GLOBAL_SOFTWAREBUILDREVISION:
+                self._firmware_build = packet.u16()
+            case _:
+                return
         self._notify()
 
     async def set_temperature(self, number: int, temperature: float, *, preset: str | None = None) -> None:
@@ -190,8 +233,47 @@ class IconController:
             if preset is None:
                 raise ProtocolError("The room has not reported its active preset")
             code = SETPOINTS[preset]
-            await self._send(FIRST_ROOM + number, code, pack("<h", int(temperature * 100)))
+            await self._send(FIRST_ROOM + number, code, pack("<h", round(temperature * 100)))
             await self._send(FIRST_ROOM + number, code)
+
+    async def set_temperature_confirmed(self, number: int, temperature: float, *, preset: str) -> None:
+        """Write a preset and confirm it from that preset's readback, with one retry of the read."""
+        peer = self._peer
+        key = (number, preset)
+        updated = asyncio.Event()
+        waiters = self._setpoint_waiters.setdefault(key, set())
+        waiters.add(updated)
+
+        async def next_report() -> float | None:
+            await updated.wait()
+            updated.clear()
+            if self._peer is not peer:
+                raise GridError("Icon connection changed before the setpoint was confirmed")
+            return self.rooms[number].setpoints.get(preset)
+
+        try:
+            await self.set_temperature(number, temperature, preset=preset)
+            expected = round(temperature * 100) / 100
+            try:
+                async with asyncio.timeout(SETPOINT_CONFIRM_TIMEOUT):
+                    while True:
+                        if await next_report() == expected:
+                            return
+            except TimeoutError:
+                updated.clear()
+            if self._peer is not peer:
+                raise GridError("Icon connection changed before the setpoint was confirmed")
+            await self._send(FIRST_ROOM + number, SETPOINTS[preset])
+            try:
+                actual = await asyncio.wait_for(next_report(), SETPOINT_CONFIRM_TIMEOUT)
+            except TimeoutError as exc:
+                raise ProtocolError("Icon did not report the setpoint after the write") from exc
+            if actual != expected:
+                raise ProtocolError("Icon did not confirm the requested setpoint")
+        finally:
+            waiters.remove(updated)
+            if not waiters:
+                del self._setpoint_waiters[key]
 
     async def set_preset(self, number: int, preset: str) -> None:
         async with self._command_lock:
