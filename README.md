@@ -2,7 +2,8 @@
 
 ## Danfoss Icon setup
 
-Install `chmielowiec/danfoss-heating` as a custom integration from its default branch.
+Install the [latest release](https://github.com/chmielowiec/danfoss-heating/releases/latest) of
+`chmielowiec/danfoss-heating` as a custom integration.
 In **Settings → Devices & services → Add integration**,
 select **Danfoss Heating**, then choose how to connect to the Icon controller.
 
