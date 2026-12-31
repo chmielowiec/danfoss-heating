@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import struct
@@ -43,31 +44,49 @@ async def pair_and_fetch_config(grid: GridConnection, otp: str, user_name: str =
     return _parse_house(await _pair_and_receive_config(grid, otp, user_name))
 
 
-async def pair_and_fetch_icon_config(grid: GridConnection, otp: str, user_name: str = "Home Assistant") -> IconConfig:
-    """Pair with the Danfoss Icon Android app and read the shared controller ID."""
-    return _parse_icon(await _pair_and_receive_config(grid, otp, user_name))
+async def pair_and_fetch_icon_config(
+    grid: GridConnection, otp: str, user_name: str = "Home Assistant", *, ios: bool = False
+) -> IconConfig:
+    """Pair with the Danfoss Icon app and read the shared controller ID."""
+    try:
+        return _parse_icon(await _pair_and_receive_config(grid, otp, user_name, ios=ios))
+    finally:
+        if ios:
+            try:
+                async with asyncio.timeout(2):
+                    await grid.stop_incoming_calls()
+            except (DeviSmartError, OSError, TimeoutError):
+                # The local callback window is already closed, even if the grid stopped responding.
+                pass
 
 
-async def _pair_and_receive_config(grid: GridConnection, otp: str, user_name: str) -> bytes:
+async def _pair_and_receive_config(grid: GridConnection, otp: str, user_name: str, *, ios: bool = False) -> bytes:
+    async def allow_callback(phone_id: bytes) -> None:
+        await grid.expect_incoming_call(phone_id, dom.CONFIG_PROTOCOL_NAME)
+
     pairing = PairingConnection(grid)
     try:
-        phone_id = await pairing.pair(otp)
+        phone_id = await pairing.pair(otp, on_peer=allow_callback) if ios else await pairing.pair(otp)
     finally:
         await pairing.close()
 
-    cfg = PeerConnection(grid, timeout=30)
+    cfg = PeerConnection(grid, timeout=grid.timeout if ios else 30)
     try:
-        try:
-            await cfg.connect(phone_id, dom.CONFIG_PROTOCOL_NAME)
-        except DeviSmartError as exc:
-            raise PairingError("paired, but the phone refused the configuration request") from exc
-        request = {
-            "phoneName": user_name,
-            "phonePublicKey": grid.peer_id_hex,
-            "chunkedMessage": True,
-        }
-        await cfg.send(json.dumps(request).encode())
-        return await _receive_json(cfg)
+        async with asyncio.timeout(30):
+            try:
+                if ios:
+                    await cfg.accept(await grid.accept_incoming_call(), phone_id)
+                else:
+                    await cfg.connect(phone_id, dom.CONFIG_PROTOCOL_NAME)
+            except DeviSmartError as exc:
+                raise PairingError("paired, but could not open the configuration connection") from exc
+            request = {
+                "phoneName": user_name,
+                "phonePublicKey": grid.peer_id_hex,
+                "chunkedMessage": True,
+            }
+            await cfg.send(json.dumps(request).encode())
+            return await _receive_json(cfg)
     finally:
         await cfg.close()
 

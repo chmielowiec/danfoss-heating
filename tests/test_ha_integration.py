@@ -251,22 +251,25 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
         assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_icon_share_home(hass: HomeAssistant, fake: FakeGrid):
+@pytest.mark.parametrize("step_id", ["icon_pair", "icon_pair_ios"])
+async def test_icon_share_home(hass: HomeAssistant, fake: FakeGrid, step_id):
     icon = FakeIcon()
     icon.values = {29250: b"\x05Salon", 768: pack("<h", 2050), 4106: b"\x00", 1289: pack("<h", 2100)}
     fake.thermostat = icon
     phone_id = bytes(range(32))
     config = json.dumps({"houseName": "Test Icon", "housePeerId": f" {fake.device_pk.hex().upper()} "}).encode()
     discovery = "custom_components.devismart.pydevismart.discovery"
+    grid_class = "custom_components.devismart.pydevismart.sdg.grid.GridConnection"
 
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     flow_id = result["flow_id"]
-    result = await hass.config_entries.flow.async_configure(flow_id, {"next_step_id": "icon_pair"})
-    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.flow.async_configure(flow_id, {"next_step_id": step_id})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == step_id
 
     with (
         patch(f"{discovery}.PairingConnection", autospec=True) as pairing,
         patch(f"{discovery}.PeerConnection", autospec=True) as peer,
+        patch(f"{grid_class}.accept_incoming_call", autospec=True) as accept_call,
     ):
         pairing.return_value.pair.side_effect = [GridError("expired code"), phone_id, phone_id]
         peer.return_value.recv.side_effect = [
@@ -290,7 +293,12 @@ async def test_icon_share_home(hass: HomeAssistant, fake: FakeGrid):
         assert all(call.args[0].public_key == crypto.public_key(key) for call in pairing.call_args_list)
         assert pairing.return_value.close.await_count == 3
         assert peer.return_value.close.await_count == 2
-        peer.return_value.connect.assert_awaited_with(phone_id, CONFIG_PROTOCOL_NAME)
+        if step_id == "icon_pair_ios":
+            peer.return_value.accept.assert_awaited_with(accept_call.return_value, phone_id)
+            peer.return_value.connect.assert_not_awaited()
+        else:
+            peer.return_value.connect.assert_awaited_with(phone_id, CONFIG_PROTOCOL_NAME)
+            accept_call.assert_not_awaited()
         assert json.loads(peer.return_value.send.await_args.args[0]) == {
             "phoneName": "HA",
             "phonePublicKey": crypto.public_key(key).hex(),

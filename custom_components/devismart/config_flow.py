@@ -86,7 +86,7 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
         return self._manager
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["pair", "manual", "icon_pair", "icon"])
+        return self.async_show_menu(step_id="user", menu_options=["pair", "manual", "icon_pair", "icon_pair_ios", "icon"])
 
     async def _async_create_icon_entry(self, manager: GridManager, peer: bytes, title: str) -> ConfigFlowResult:
         await self.async_set_unique_id(f"icon_{peer.hex()}")
@@ -103,6 +103,12 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_icon_pair(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self._async_icon_pair(user_input, ios=False)
+
+    async def async_step_icon_pair_ios(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self._async_icon_pair(user_input, ios=True)
+
+    async def _async_icon_pair(self, user_input: dict[str, Any] | None, *, ios: bool) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
             manager = GridManager(self._key)
@@ -111,14 +117,17 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
                 grid = await manager.grid()
                 failure = "cannot_pair_icon"
                 async with asyncio.timeout(60):
-                    shared = await pair_and_fetch_icon_config(grid, user_input[CONF_OTP], user_input[CONF_USER_NAME])
+                    shared = await pair_and_fetch_icon_config(
+                        grid, user_input[CONF_OTP], user_input[CONF_USER_NAME], ios=ios
+                    )
                 failure = "cannot_connect_paired_icon"
                 return await self._async_create_icon_entry(manager, shared.controller_peer_id, shared.house_name)
             except (DeviSmartError, OSError, TimeoutError):
                 errors["base"] = failure
             finally:
                 await manager.close()
-        return self.async_show_form(step_id="icon_pair", data_schema=STEP_ICON_PAIR, errors=errors)
+        step_id = "icon_pair_ios" if ios else "icon_pair"
+        return self.async_show_form(step_id=step_id, data_schema=STEP_ICON_PAIR, errors=errors)
 
     async def async_step_icon(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}

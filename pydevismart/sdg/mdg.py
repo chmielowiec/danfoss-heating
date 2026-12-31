@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import struct
+from hmac import compare_digest
 
 from .. import crypto
 from ..errors import ProtocolError
@@ -82,6 +83,9 @@ class MDGTunnel:
     `send()` is serialised with a lock because the remote hangs up on
     out-of-order nonces.
     """
+
+    _send_prefix = b"CurveCP-client-M"
+    _receive_prefix = b"CurveCP-server-M"
 
     def __init__(
         self,
@@ -194,26 +198,25 @@ class MDGTunnel:
         (n,) = struct.unpack_from(">Q", body)
         return crypto.box_open_afternm(bytes(body[8:]), _short_nonce(prefix, n), self._k)
 
-    async def send(self, payload: bytes) -> None:
+    async def _send_data(self, cmd: int, prefix: bytes, plain: bytes) -> None:
         if self._k is None:
             raise ProtocolError("tunnel not established")
+        n = self._next_nonce()
+        enc = crypto.box_afternm(plain, _short_nonce(prefix, n), self._k)
+        await self._send_raw(cmd, struct.pack(">Q", n) + enc)
+
+    async def send(self, payload: bytes) -> None:
         if len(payload) > 0xFFFF:
             raise ProtocolError("payload too large")
         async with self._send_lock:
-            n = self._next_nonce()
-            enc = crypto.box_afternm(
-                struct.pack(">H", len(payload)) + payload,
-                _short_nonce(b"CurveCP-client-M", n),
-                self._k,
-            )
-            await self._send_raw(CMD_MESG, struct.pack(">Q", n) + enc)
+            await self._send_data(CMD_MESG, self._send_prefix, struct.pack(">H", len(payload)) + payload)
 
     async def recv(self, timeout: float | None = _UNSET) -> bytes:
         """Receive one MESG payload. Default: the tunnel timeout; `timeout=None` waits forever."""
         cmd, body = await self._recv_raw(timeout)
         if cmd != CMD_MESG:
             raise ProtocolError(f"unexpected {cmd_name(cmd)} after handshake")
-        plain = self._open_data(body, b"CurveCP-server-M")
+        plain = self._open_data(body, self._receive_prefix)
         if len(plain) < 2:
             raise ProtocolError("MESG payload too short")
         (ln,) = struct.unpack_from(">H", plain)
@@ -227,3 +230,72 @@ class MDGTunnel:
             await asyncio.wait_for(self._writer.wait_closed(), 2)
         except Exception:  # noqa: BLE001 - best effort
             pass
+
+
+class IncomingMDGTunnel(MDGTunnel):
+    """Accept a forwarded MDG session from the phone verified during OTP pairing."""
+
+    _send_prefix = b"CurveCP-server-M"
+    _receive_prefix = b"CurveCP-client-M"
+    _last_peer_nonce = -1
+
+    async def accept(self, expected_peer: bytes) -> None:
+        cmd, helo = await self._recv_raw()
+        if cmd == CMD_TELL:
+            await self._send_raw(CMD_WELC, self._pk)
+            cmd, helo = await self._recv_raw()
+        helo_size = crypto.KEY_SIZE + 8 + crypto.MAC_SIZE + HELO_ZERO_BYTES
+        if cmd != CMD_HELO or len(helo) != helo_size:
+            raise ProtocolError("expected a valid HELO from the caller")
+        client_temp_pk = helo[:crypto.KEY_SIZE]
+        (nonce,) = struct.unpack_from(">Q", helo, crypto.KEY_SIZE)
+        try:
+            hello = crypto.box_open(
+                helo[crypto.KEY_SIZE + 8:], _short_nonce(b"CurveCP-client-H", nonce), client_temp_pk, self._sk
+            )
+            if hello != bytes(HELO_ZERO_BYTES):
+                raise ProtocolError("invalid HELO payload")
+            self._accept_peer_nonce(nonce)
+
+            temp_pk, temp_sk = crypto.keypair()
+            cookie = crypto.random_bytes(COOKIE_SIZE)
+            cook_nonce = crypto.random_bytes(LONG_NONCE_SIZE)
+            cook = crypto.box(temp_pk + cookie, _long_nonce(b"CurveCPK", cook_nonce), client_temp_pk, self._sk)
+            await self._send_raw(CMD_COOK, cook_nonce + cook)
+
+            cmd, voch = await self._recv_raw()
+            if cmd != CMD_VOCH or not compare_digest(voch[:COOKIE_SIZE], cookie):
+                raise ProtocolError("expected a valid VOCH from the caller")
+            self._k = crypto.beforenm(client_temp_pk, temp_sk)
+            vouch = self._open_data(voch[COOKIE_SIZE:], b"CurveCP-client-I")
+            inner_start = crypto.KEY_SIZE + LONG_NONCE_SIZE
+            inner_end = inner_start + crypto.KEY_SIZE + crypto.MAC_SIZE
+            if len(vouch) < inner_end or not compare_digest(vouch[:crypto.KEY_SIZE], expected_peer):
+                raise ProtocolError("incoming peer is not the phone that paired")
+            vouched_key = crypto.box_open(
+                vouch[inner_start:inner_end],
+                _long_nonce(b"CurveCPV", vouch[crypto.KEY_SIZE:inner_start]),
+                expected_peer,
+                self._sk,
+            )
+            if not compare_digest(vouched_key, client_temp_pk):
+                raise ProtocolError("incoming peer did not authenticate the session")
+        except crypto.DecryptError as exc:
+            raise ProtocolError("could not authenticate the incoming peer") from exc
+
+        # iOS expects one status byte in the REDY payload.
+        await self._send_data(CMD_REDY, b"CurveCP-server-R", b"\x00")
+
+    def _accept_peer_nonce(self, nonce: int) -> None:
+        if nonce <= self._last_peer_nonce:
+            raise ProtocolError("incoming session packet is out of order")
+        self._last_peer_nonce = nonce
+
+    def _open_data(self, body: bytes, prefix: bytes) -> bytes:
+        try:
+            payload = super()._open_data(body, prefix)
+        except crypto.DecryptError as exc:
+            raise ProtocolError("could not authenticate the incoming packet") from exc
+        (nonce,) = struct.unpack_from(">Q", body)
+        self._accept_peer_nonce(nonce)
+        return payload
