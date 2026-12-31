@@ -1,9 +1,9 @@
-"""Pairing with the DEVI app (OTP) and retrieval of the house configuration."""
+"""Pairing with a Danfoss app (OTP) and retrieval of the house configuration."""
 
 from __future__ import annotations
 
 import json
-import logging
+import re
 import struct
 from dataclasses import dataclass, field
 
@@ -11,8 +11,6 @@ from . import dominion as dom
 from .errors import DeviSmartError, PairingError, ProtocolError
 from .sdg.grid import GridConnection
 from .sdg.peer import PairingConnection, PeerConnection
-
-_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -29,6 +27,12 @@ class HouseConfig:
     rooms: tuple[Room, ...] = field(default_factory=tuple)
 
 
+@dataclass(frozen=True)
+class IconConfig:
+    house_name: str
+    controller_peer_id: bytes
+
+
 async def pair_and_fetch_config(grid: GridConnection, otp: str, user_name: str = "Home Assistant") -> HouseConfig:
     """Complete OTP pairing with the phone and download the shared house configuration.
 
@@ -36,26 +40,36 @@ async def pair_and_fetch_config(grid: GridConnection, otp: str, user_name: str =
     pairing handshake the phone accepts a `dominion-configuration-1.0` connection
     and answers with JSON listing every thermostat (room) and its peer ID.
     """
+    return _parse_house(await _pair_and_receive_config(grid, otp, user_name))
+
+
+async def pair_and_fetch_icon_config(grid: GridConnection, otp: str, user_name: str = "Home Assistant") -> IconConfig:
+    """Pair with the Danfoss Icon Android app and read the shared controller ID."""
+    return _parse_icon(await _pair_and_receive_config(grid, otp, user_name))
+
+
+async def _pair_and_receive_config(grid: GridConnection, otp: str, user_name: str) -> bytes:
     pairing = PairingConnection(grid)
-    phone_id = await pairing.pair(otp)
-    await pairing.close()
+    try:
+        phone_id = await pairing.pair(otp)
+    finally:
+        await pairing.close()
 
     cfg = PeerConnection(grid, timeout=30)
     try:
-        await cfg.connect(phone_id, dom.CONFIG_PROTOCOL_NAME)
-    except DeviSmartError as exc:
-        raise PairingError(f"paired, but the phone refused the configuration request: {exc}") from exc
-    try:
+        try:
+            await cfg.connect(phone_id, dom.CONFIG_PROTOCOL_NAME)
+        except DeviSmartError as exc:
+            raise PairingError("paired, but the phone refused the configuration request") from exc
         request = {
             "phoneName": user_name,
             "phonePublicKey": grid.peer_id_hex,
             "chunkedMessage": True,
         }
         await cfg.send(json.dumps(request).encode())
-        data = await _receive_json(cfg)
+        return await _receive_json(cfg)
     finally:
         await cfg.close()
-    return _parse_house(data)
 
 
 async def _receive_json(cfg: PeerConnection) -> bytes:
@@ -77,11 +91,18 @@ async def _receive_json(cfg: PeerConnection) -> bytes:
             return bytes(buf[:total])
 
 
-def _parse_house(data: bytes) -> HouseConfig:
+def _read_object(data: bytes) -> dict:
     try:
         obj = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ProtocolError(f"invalid house configuration: {exc}") from exc
+        raise ProtocolError("invalid house configuration") from exc
+    if not isinstance(obj, dict):
+        raise ProtocolError("expected a house configuration object")
+    return obj
+
+
+def _parse_house(data: bytes) -> HouseConfig:
+    obj = _read_object(data)
     rooms = []
     for r in obj.get("rooms") or []:
         pid = str(r.get("peerId", "")).strip()
@@ -100,3 +121,14 @@ def _parse_house(data: bytes) -> HouseConfig:
         house_peer_id=(str(obj["housePeerId"]).strip() or None) if obj.get("housePeerId") else None,
         rooms=tuple(rooms),
     )
+
+
+def _parse_icon(data: bytes) -> IconConfig:
+    obj = _read_object(data)
+    # An Icon share contains the controller in housePeerId rather than one peer per room.
+    raw_peer_id = obj.get("housePeerId")
+    peer_id = raw_peer_id.strip() if isinstance(raw_peer_id, str) else ""
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", peer_id):
+        raise PairingError("the shared configuration does not contain a valid Icon controller ID")
+    name = obj.get("houseName")
+    return IconConfig(name.strip() if isinstance(name, str) else "", bytes.fromhex(peer_id))

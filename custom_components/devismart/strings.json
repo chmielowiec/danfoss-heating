@@ -6,7 +6,8 @@
         "menu_options": {
           "pair": "Pair with a code from the DEVI Smart app",
           "manual": "Use an existing DEVIreg Smart key",
-          "icon": "Danfoss Icon (use an existing paired key)"
+          "icon": "Danfoss Icon (use an existing paired key)",
+          "icon_pair": "Danfoss Icon (pair with an Android sharing code)"
         }
       },
       "pair": {
@@ -15,6 +16,14 @@
         "data": {
           "user_name": "Name shown in the app's paired devices list",
           "otp": "One-time code from the app"
+        }
+      },
+      "icon_pair": {
+        "title": "Pair with the Danfoss Icon app",
+        "description": "In the Danfoss Icon Android app, open Settings → Share house (Share home) and generate a new code. Keep that screen open and submit the code below. Rooms are discovered automatically after pairing.",
+        "data": {
+          "user_name": "Name shown in the app's paired devices list",
+          "otp": "One-time sharing code"
         }
       },
       "icon": {
@@ -43,7 +52,9 @@
       "unknown": "Unexpected error, see the log.",
       "invalid_key": "The private key and the peer ID must each be 64 hexadecimal characters.",
       "cannot_connect_device": "Connected to the grid, but the thermostat did not answer. Check the peer ID and that this key is paired with it.",
-      "cannot_connect_icon": "No Icon room reported its state. Check the controller peer ID and the paired key, and make sure the old bridge is stopped."
+      "cannot_connect_icon": "No Icon room reported its state. Check the controller peer ID and the paired key, and make sure the old bridge is stopped.",
+      "cannot_pair_icon": "The Icon app did not share a controller. Generate a fresh code in the Android app and keep the sharing screen open.",
+      "cannot_connect_paired_icon": "The app shared an Icon controller, but no room responded. Check that the controller is online before trying again."
     },
     "abort": {
       "already_configured": "This house is already configured.",

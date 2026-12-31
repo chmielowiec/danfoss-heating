@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from struct import pack
 from unittest.mock import patch
 
@@ -38,8 +39,8 @@ from custom_components.devismart.const import (
 )
 from custom_components.devismart.pydevismart import crypto
 from custom_components.devismart.pydevismart.discovery import HouseConfig, Room
-from custom_components.devismart.pydevismart.dominion import Packet
-from custom_components.devismart.pydevismart.errors import PairingError
+from custom_components.devismart.pydevismart.dominion import CONFIG_PROTOCOL_NAME, Packet
+from custom_components.devismart.pydevismart.errors import GridError, PairingError
 from custom_components.devismart.pydevismart.sdg.grid import Endpoint
 from pydevismart.dominion import HEADER
 
@@ -62,16 +63,17 @@ async def fake():
     await g.stop()
 
 
+class FakeIcon(FakeThermostat):
+    def _pkt(self, code: int) -> bytes:
+        payload = self.values[code]
+        return HEADER.pack(99, code, len(payload)) + payload
+
+    def handle(self, data: bytes) -> bytes:
+        # Only room zero is installed; ignore requests to other room classes.
+        return super().handle(data) if data[1] == 99 else b""
+
+
 async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssistant, fake: FakeGrid):
-    class FakeIcon(FakeThermostat):
-        def _pkt(self, code: int) -> bytes:
-            payload = self.values[code]
-            return HEADER.pack(99, code, len(payload)) + payload
-
-        def handle(self, data: bytes) -> bytes:
-            # Only room zero is installed; ignore requests to other room classes.
-            return super().handle(data) if data[1] == 99 else b""
-
     icon = FakeIcon()
     icon.values = {
         29250: b"\x05Salon",
@@ -170,6 +172,70 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
             assert (1289, pack("<h", 2200)) in icon.writes
         finally:
             unsubscribe()
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_icon_share_home(hass: HomeAssistant, fake: FakeGrid):
+    icon = FakeIcon()
+    icon.values = {29250: b"\x05Salon", 768: pack("<h", 2050), 4106: b"\x00", 1289: pack("<h", 2100)}
+    fake.thermostat = icon
+    phone_id = bytes(range(32))
+    config = json.dumps({"houseName": "Test Icon", "housePeerId": f" {fake.device_pk.hex().upper()} "}).encode()
+    discovery = "custom_components.devismart.pydevismart.discovery"
+
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    flow_id = result["flow_id"]
+    result = await hass.config_entries.flow.async_configure(flow_id, {"next_step_id": "icon_pair"})
+    assert result["type"] is FlowResultType.FORM
+
+    with (
+        patch(f"{discovery}.PairingConnection", autospec=True) as pairing,
+        patch(f"{discovery}.PeerConnection", autospec=True) as peer,
+    ):
+        pairing.return_value.pair.side_effect = [GridError("expired code"), phone_id, phone_id]
+        peer.return_value.recv.side_effect = [
+            b'{"housePeerId":"invalid"}',
+            pack("<II", 0, len(config)) + config[:12],
+            config[12:],
+        ]
+
+        for otp in ("123-456-789", "234-567-890"):
+            result = await hass.config_entries.flow.async_configure(flow_id, {CONF_OTP: otp, CONF_USER_NAME: "HA"})
+            assert result["type"] is FlowResultType.FORM
+            assert result["errors"] == {"base": "cannot_pair_icon"}
+
+        result = await hass.config_entries.flow.async_configure(flow_id, {CONF_OTP: "345-678-901", CONF_USER_NAME: "HA"})
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        assert result["title"] == "Test Icon"
+        entry = result["result"]
+        assert entry.unique_id == f"icon_{fake.device_pk.hex()}"
+        key = bytes.fromhex(entry.data[CONF_PRIVATE_KEY])
+        assert entry.data == {"device_type": "icon", CONF_PRIVATE_KEY: key.hex(), CONF_PEER_ID: fake.device_pk.hex()}
+        assert all(call.args[0].public_key == crypto.public_key(key) for call in pairing.call_args_list)
+        assert pairing.return_value.close.await_count == 3
+        assert peer.return_value.close.await_count == 2
+        peer.return_value.connect.assert_awaited_with(phone_id, CONFIG_PROTOCOL_NAME)
+        assert json.loads(peer.return_value.send.await_args.args[0]) == {
+            "phoneName": "HA",
+            "phonePublicKey": crypto.public_key(key).hex(),
+            "chunkedMessage": True,
+        }
+
+    try:
+        await hass.async_block_till_done()
+        await asyncio.wait_for(entry.runtime_data.icon.ready.wait(), 12)
+        await hass.async_block_till_done()
+        assert hass.states.get("climate.salon").attributes[ATTR_TEMPERATURE] == 21
+
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+        flow_id = result["flow_id"]
+        await hass.config_entries.flow.async_configure(flow_id, {"next_step_id": "icon"})
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, {CONF_PRIVATE_KEY: key.hex(), CONF_PEER_ID: fake.device_pk.hex()}
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "already_configured"
     finally:
         assert await hass.config_entries.async_unload(entry.entry_id)
 

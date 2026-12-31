@@ -1,4 +1,4 @@
-"""Config flow: pair with the DEVI app using a one-time code."""
+"""Configure Danfoss heating using an app sharing code or an existing key."""
 
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ from .const import (
 )
 from .pydevismart import crypto
 from .pydevismart.device import DeviSmartDevice
-from .pydevismart.discovery import pair_and_fetch_config
-from .pydevismart.errors import GridError, PairingError, PeerRefused
+from .pydevismart.discovery import pair_and_fetch_config, pair_and_fetch_icon_config
+from .pydevismart.errors import DeviSmartError, GridError, PairingError, PeerRefused
 from .pydevismart.icon import IconController
 from .pydevismart.manager import GridManager
 
@@ -35,6 +35,12 @@ STEP_PAIR = vol.Schema(
     {
         vol.Required(CONF_USER_NAME, default="Home Assistant"): str,
         vol.Required(CONF_OTP): str,
+    }
+)
+STEP_ICON_PAIR = vol.Schema(
+    {
+        vol.Required(CONF_USER_NAME, default="Home Assistant"): TextSelector(),
+        vol.Required(CONF_OTP): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
     }
 )
 STEP_MANUAL = vol.Schema(
@@ -60,9 +66,10 @@ def _hex_key(value: str) -> bytes | None:
     if len(value) != _HEX64:
         return None
     try:
-        return bytes.fromhex(value)
+        key = bytes.fromhex(value)
     except ValueError:
         return None
+    return key if len(key) == _HEX64 // 2 else None
 
 
 class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -79,7 +86,39 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
         return self._manager
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["pair", "manual", "icon"])
+        return self.async_show_menu(step_id="user", menu_options=["pair", "manual", "icon_pair", "icon"])
+
+    async def _async_create_icon_entry(self, manager: GridManager, peer: bytes, title: str) -> ConfigFlowResult:
+        await self.async_set_unique_id(f"icon_{peer.hex()}")
+        self._abort_if_unique_id_configured()
+        icon = IconController(manager, peer)
+        try:
+            icon.start()
+            await asyncio.wait_for(icon.ready.wait(), 30)
+        finally:
+            await icon.stop()
+        return self.async_create_entry(
+            title=title or "Danfoss Icon",
+            data={"device_type": "icon", CONF_PRIVATE_KEY: manager.private_key.hex(), CONF_PEER_ID: peer.hex()},
+        )
+
+    async def async_step_icon_pair(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            manager = GridManager(self._key)
+            failure = "cannot_connect"
+            try:
+                grid = await manager.grid()
+                failure = "cannot_pair_icon"
+                async with asyncio.timeout(60):
+                    shared = await pair_and_fetch_icon_config(grid, user_input[CONF_OTP], user_input[CONF_USER_NAME])
+                failure = "cannot_connect_paired_icon"
+                return await self._async_create_icon_entry(manager, shared.controller_peer_id, shared.house_name)
+            except (DeviSmartError, OSError, TimeoutError):
+                errors["base"] = failure
+            finally:
+                await manager.close()
+        return self.async_show_form(step_id="icon_pair", data_schema=STEP_ICON_PAIR, errors=errors)
 
     async def async_step_icon(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -89,23 +128,13 @@ class DeviSmartConfigFlow(ConfigFlow, domain=DOMAIN):
             if key is None or peer is None:
                 errors["base"] = "invalid_key"
             else:
-                await self.async_set_unique_id(f"icon_{peer.hex()}")
-                self._abort_if_unique_id_configured()
                 manager = GridManager(key)
-                icon = IconController(manager, peer)
                 try:
-                    icon.start()
-                    await asyncio.wait_for(icon.ready.wait(), 30)
+                    return await self._async_create_icon_entry(manager, peer, user_input.get("name", ""))
                 except TimeoutError:
                     errors["base"] = "cannot_connect_icon"
                 finally:
-                    await icon.stop()
                     await manager.close()
-                if not errors:
-                    return self.async_create_entry(
-                        title=user_input.get("name") or "Danfoss Icon",
-                        data={"device_type": "icon", CONF_PRIVATE_KEY: key.hex(), CONF_PEER_ID: peer.hex()},
-                    )
         return self.async_show_form(step_id="icon", data_schema=STEP_ICON, errors=errors)
 
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

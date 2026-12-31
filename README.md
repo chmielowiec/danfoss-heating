@@ -4,15 +4,18 @@
 
 Install `chmielowiec/danfoss-heating` as a custom integration from its default branch.
 In **Settings → Devices & services → Add integration**,
-select **Danfoss Heating → Danfoss Icon (use an existing paired key)**.
+select **Danfoss Heating**, then choose how to connect to the Icon controller.
 
-- Stop any other client that uses the same paired identity before connecting.
-- Enter the **existing paired private key** as 64 hex characters and the **Icon controller peer ID**
+- **Pair with an Android sharing code:** in the Danfoss Icon app, open **Settings → Share house**
+  (or **Share home**) and generate a new code. Keep the screen open and enter the code in Home Assistant.
+  Home Assistant creates its own key and gets the controller ID from the app. The iOS callback flow is not supported.
+- **Use an existing paired key:** stop any other client that uses the same paired identity, then
+  enter the **existing paired private key** as 64 hex characters and the **Icon controller peer ID**
   (not the public key derived from the private key) as 64 hex characters. If your private key is
   stored as a 32-byte binary file, encode it as hex before entering it.
 - Rooms appear automatically as `climate` entities. The integration supports reading room temperature,
   selecting Home/Away/Sleep presets, and changing the temperature for the active preset. Heating/cooling
-  selection stays at the controller. Icon pairing with a one-time code is not implemented.
+  selection stays at the controller.
 - Each room also has a heating binary sensor based on the action reported by the controller.
 - Separate Home, Away and Sleep numbers edit each preset without activating it. The communication
   diagnostic reports a room communication fault only when the controller supplies a known status.
@@ -44,8 +47,8 @@ reliability:
 ## Install (HACS)
 
 1. HACS → Integrations → ⋮ → Custom repositories → add `https://github.com/chmielowiec/danfoss-heating` (Integration).
-2. Install **DEVIreg Smart**, restart Home Assistant.
-3. Settings → Devices & services → Add integration → **DEVIreg Smart**.
+2. Install **Danfoss Heating**, restart Home Assistant.
+3. Settings → Devices & services → Add integration → **Danfoss Heating** → **Pair with a code from the DEVI Smart app**.
 4. In the DEVI Smart app: Settings → Share house → generate a code. Enter it in the flow.
    The first code sometimes fails on the Danfoss side; generate another and retry.
 
