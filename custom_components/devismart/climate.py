@@ -37,6 +37,7 @@ from .const import (
 )
 from .coordinator import DeviSmartCoordinator
 from .entity import DeviSmartEntity
+from .icon_climate import async_add_icon_rooms
 from .pydevismart.device import (
     MAX_TEMP,
     MIN_TEMP,
@@ -69,6 +70,9 @@ SCHEDULE_SCHEMA = {vol.Optional(day): vol.All(cv.ensure_list, [cv.string]) for d
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: DeviSmartConfigEntry, add: AddEntitiesCallback) -> None:
+    if (icon := entry.runtime_data.icon) is not None:
+        entry.async_on_unload(async_add_icon_rooms(icon, add))
+        return
     add(DeviSmartClimate(c) for c in entry.runtime_data.coordinators)
     platform = entity_platform.async_get_current_platform()
     platform.async_register_entity_service(

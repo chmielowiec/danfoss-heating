@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from struct import pack
 from unittest.mock import patch
 
 import pytest
@@ -28,6 +29,7 @@ from custom_components.devismart.const import (
     CONF_HOUSE_NAME,
     CONF_HOUSE_PEER_ID,
     CONF_OTP,
+    CONF_PEER_ID,
     CONF_PRIVATE_KEY,
     CONF_ROOMS,
     CONF_USER_NAME,
@@ -37,8 +39,9 @@ from custom_components.devismart.pydevismart import crypto
 from custom_components.devismart.pydevismart.discovery import HouseConfig, Room
 from custom_components.devismart.pydevismart.errors import PairingError
 from custom_components.devismart.pydevismart.sdg.grid import Endpoint
+from pydevismart.dominion import HEADER
 
-from .fake_grid import FakeGrid
+from .fake_grid import FakeGrid, FakeThermostat
 
 pytestmark = pytest.mark.asyncio
 
@@ -55,6 +58,61 @@ async def fake():
     with patch("custom_components.devismart.pydevismart.manager.DANFOSS_GRID", (Endpoint("127.0.0.1", g.grid_port),)):
         yield g
     await g.stop()
+
+
+async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssistant, fake: FakeGrid):
+    class FakeIcon(FakeThermostat):
+        def _pkt(self, code: int) -> bytes:
+            payload = self.values[code]
+            return HEADER.pack(99, code, len(payload)) + payload
+
+        def handle(self, data: bytes) -> bytes:
+            # Only room zero is installed; ignore requests to other room classes.
+            return super().handle(data) if data[1] == 99 else b""
+
+    icon = FakeIcon()
+    icon.values = {29250: b"\x05Salon", 768: pack("<h", 2050), 4106: b"\x00", 4115: b"\x01", 1289: pack("<h", 2100)}
+    fake.thermostat = icon
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Icon",
+        data={
+            "device_type": "icon",
+            CONF_PRIVATE_KEY: crypto.create_private_key().hex(),
+            CONF_PEER_ID: fake.device_pk.hex(),
+        },
+    )
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    try:
+        controller = entry.runtime_data.icon
+        await asyncio.wait_for(controller.ready.wait(), 12)
+        await hass.async_block_till_done()
+        state = hass.states.get("climate.salon")
+        assert state is not None
+        assert state.state == HVACMode.HEAT
+        assert state.attributes[ATTR_TEMPERATURE] == 21
+
+        confirmed = asyncio.Event()
+
+        def check_setpoint() -> None:
+            if controller.rooms[0].target_temperature == 22:
+                confirmed.set()
+
+        unsubscribe = controller.subscribe(check_setpoint)
+        try:
+            await hass.services.async_call(
+                CLIMATE_DOMAIN,
+                SERVICE_SET_TEMPERATURE,
+                {ATTR_ENTITY_ID: state.entity_id, ATTR_TEMPERATURE: 22},
+                blocking=True,
+            )
+            await asyncio.wait_for(confirmed.wait(), 5)
+            assert (1289, pack("<h", 2200)) in icon.writes
+        finally:
+            unsubscribe()
+    finally:
+        assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 def _entry(fake: FakeGrid) -> MockConfigEntry:

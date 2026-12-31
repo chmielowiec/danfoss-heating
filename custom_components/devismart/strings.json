@@ -2,10 +2,11 @@
   "config": {
     "step": {
       "user": {
-        "title": "Add DEVIreg Smart",
+        "title": "Add Danfoss heating",
         "menu_options": {
           "pair": "Pair with a code from the DEVI Smart app",
-          "manual": "Use an existing key (from ha-devi-mqtt devi_config.json)"
+          "manual": "Use an existing DEVIreg Smart key",
+          "icon": "Danfoss Icon (use an existing paired key)"
         }
       },
       "pair": {
@@ -14,6 +15,15 @@
         "data": {
           "user_name": "Name shown in the app's paired devices list",
           "otp": "One-time code from the app"
+        }
+      },
+      "icon": {
+        "title": "Add a Danfoss Icon controller",
+        "description": "Stop the old bridge before using its paired key. Enter the key and the controller peer ID; rooms are discovered automatically.",
+        "data": {
+          "private_key": "Paired private key (64 hex characters)",
+          "peer_id": "Icon controller peer ID (64 hex characters)",
+          "name": "Controller name"
         }
       },
       "manual": {
@@ -32,7 +42,8 @@
       "cannot_connect": "Could not reach the Danfoss grid servers. Check the internet connection.",
       "unknown": "Unexpected error, see the log.",
       "invalid_key": "The private key and the peer ID must each be 64 hexadecimal characters.",
-      "cannot_connect_device": "Connected to the grid, but the thermostat did not answer. Check the peer ID and that this key is paired with it."
+      "cannot_connect_device": "Connected to the grid, but the thermostat did not answer. Check the peer ID and that this key is paired with it.",
+      "cannot_connect_icon": "No Icon room reported its state. Check the controller peer ID and the paired key, and make sure the old bridge is stopped."
     },
     "abort": {
       "already_configured": "This house is already configured.",

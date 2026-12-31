@@ -1,5 +1,21 @@
 # DEVIreg Smart for Home Assistant (pure Python)
 
+## Danfoss Icon support in this fork
+
+Install `chmielowiec/devismart` as a custom integration from the fork's
+`feature/danfoss-icon` branch. In **Settings → Devices & services → Add integration**,
+select **Danfoss Heating → Danfoss Icon (use an existing paired key)**.
+
+- Stop the old bridge before connecting with its identity.
+- Enter the **existing paired private key** as 64 hex characters and the **Icon controller peer ID**
+  (not the bridge's public key) as 64 hex characters. From an `opensdg2mqtt` installation, these
+  are the binary `osdg_test_private_key.bin` encoded as hex and the configured Icon `peerId`, respectively.
+- Rooms appear automatically as `climate` entities. The integration supports reading room temperature,
+  selecting Home/Away/Sleep presets, and changing the temperature for the active preset. Heating/cooling
+  selection stays at the controller. Icon pairing with a one-time code is not implemented.
+- Native entities do not take over the old MQTT registry entries automatically.
+  Check existing dashboards and automation targets before retiring the MQTT entities.
+
 A native Home Assistant integration and Python library for Danfoss **DEVIreg Smart** floor-heating
 thermostats. No Java, no MQTT bridge, no add-on: the integration talks the thermostat's own
 SecureDeviceGrid protocol directly from Home Assistant's Python process.
@@ -155,4 +171,4 @@ real Danfoss grid.
 
 * The thermostat has no LAN API; all traffic goes through Danfoss's grid servers (same as the app).
 * Vacation periods with explicit start/end dates are not exposed (the `vacation` preset starts one immediately).
-* Danfoss Icon controllers are not supported.
+* The upstream DEVIreg integration does not support Danfoss Icon. This fork adds support for an already-paired Icon controller as described above.
