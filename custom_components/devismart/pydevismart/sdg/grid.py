@@ -61,6 +61,9 @@ class GridConnection:
         self._ping_task: asyncio.Task | None = None
         self._requests: dict[int, asyncio.Future] = {}
         self._next_req = 0
+        self._pairings_seq = 0
+        self._incoming_from: tuple[str, str] | None = None
+        self._incoming_call: asyncio.Future[control.IncomingCall | None] | None = None
         self._ping_seq = 0
         self._ping_delay: int | None = None
         self._last_ping_sent = 0.0
@@ -131,6 +134,10 @@ class GridConnection:
     # ------------------------------------------------------------------ close
     async def close(self, exc: Exception | None = None) -> None:
         tunnel, self._tunnel = self._tunnel, None
+        incoming, self._incoming_call = self._incoming_call, None
+        self._incoming_from = None
+        if incoming is not None and not incoming.done():
+            incoming.set_result(None)
         for t in (self._reader_task, self._ping_task):
             if t is not None and t is not asyncio.current_task():
                 t.cancel()
@@ -159,13 +166,13 @@ class GridConnection:
                 msg = await tunnel.recv(timeout=None)
                 if not msg:
                     raise ProtocolError("empty MESG from grid")
-                self._dispatch(msg[0], msg[1:])
+                await self._dispatch(msg[0], msg[1:])
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
             self._fail(exc if isinstance(exc, DeviSmartError) else ConnectionClosed(repr(exc)))
 
-    def _dispatch(self, kind: int, body: bytes) -> None:
+    async def _dispatch(self, kind: int, body: bytes) -> None:
         if kind == control.MSG_PONG:
             seq = control.parse_pong(body)
             if seq == self._ping_seq - 1:
@@ -180,7 +187,18 @@ class GridConnection:
             elif not fut.done():
                 fut.set_result(reply)
         elif kind == control.MSG_INCOMING_CALL:
-            _LOGGER.debug("Ignoring incoming call request")
+            call = control.parse_incoming_call(body)
+            incoming = self._incoming_call
+            if (
+                incoming is not None and not incoming.done()
+                and (call.peer.peer_id.lower(), call.protocol) == self._incoming_from
+                and call.peer.host and 0 < call.peer.port <= 65535 and call.peer.tunnel_id
+            ):
+                incoming.set_result(call)
+            else:
+                await self._send_control(control.incoming_call_reply(call.id, accept=False))
+        elif kind == control.MSG_PAIRINGS_REPLY:
+            _LOGGER.debug("Grid acknowledged registered pairings")
         else:
             _LOGGER.debug("Unhandled grid message type %d", kind)
 
@@ -204,6 +222,49 @@ class GridConnection:
             self._fail(exc if isinstance(exc, DeviSmartError) else ConnectionClosed(repr(exc)))
 
     # --------------------------------------------------------------- requests
+    async def _send_control(self, payload: bytes) -> None:
+        if self._tunnel is None or self.closed.done():
+            raise ConnectionClosed("grid not connected")
+        await self._tunnel.send(payload)
+
+    async def _register_pairings(self, peer_id: bytes | None) -> None:
+        sequence = self._pairings_seq
+        self._pairings_seq += 1
+        await self._send_control(control.pairings(sequence, peer_id))
+
+    async def expect_incoming_call(self, peer_id: bytes, protocol: str) -> None:
+        """Allow one configuration callback from the phone for this pairing attempt."""
+        if self._incoming_from is not None:
+            raise GridError("already waiting for an incoming call")
+        self._incoming_from = (peer_id.hex(), protocol)
+        self._incoming_call = asyncio.get_running_loop().create_future()
+        await self._register_pairings(peer_id)
+
+    async def accept_incoming_call(self) -> control.IncomingCall:
+        """Accept the expected callback after the one-time code has been verified."""
+        incoming = self._incoming_call
+        if incoming is None:
+            raise ConnectionClosed("no incoming call expected")
+        call = await asyncio.shield(incoming)
+        if call is None or self._incoming_call is not incoming:
+            raise ConnectionClosed("no incoming call expected")
+        self._incoming_call = None
+        await self._send_control(control.incoming_call_reply(call.id, accept=True))
+        return call
+
+    async def stop_incoming_calls(self) -> None:
+        """Close the pairing window and refuse any callback that was not accepted."""
+        if self._incoming_from is None:
+            return
+        self._incoming_from = None
+        incoming, self._incoming_call = self._incoming_call, None
+        if incoming is not None:
+            if not incoming.done():
+                incoming.set_result(None)
+            elif (call := incoming.result()) is not None:
+                await self._send_control(control.incoming_call_reply(call.id, accept=False))
+        await self._register_pairings(None)
+
     async def _request(self, build) -> control.PeerReply:
         tunnel = self._tunnel
         if tunnel is None or self.closed.done():

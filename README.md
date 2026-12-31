@@ -6,9 +6,10 @@ Install `chmielowiec/danfoss-heating` as a custom integration from its default b
 In **Settings → Devices & services → Add integration**,
 select **Danfoss Heating**, then choose how to connect to the Icon controller.
 
-- **Pair with an Android sharing code:** in the Danfoss Icon app, open **Settings → Share house**
-  (or **Share home**) and generate a new code. Keep the screen open and enter the code in Home Assistant.
-  Home Assistant creates its own key and gets the controller ID from the app. The iOS callback flow is not supported.
+- **Pair with an Android or iPhone sharing code:** in the Danfoss Icon app, open **Settings → Share house**
+  (or **Share home**) and generate a new code. Choose the option for your phone in Home Assistant,
+  enter the code, and keep the app open. Home Assistant creates its own key and gets the controller ID
+  from the app. On iOS, the app sends the configuration over a callback through the Danfoss grid.
 - **Use an existing paired key:** stop any other client that uses the same paired identity, then
   enter the **existing paired private key** as 64 hex characters and the **Icon controller peer ID**
   (not the public key derived from the private key) as 64 hex characters. If your private key is

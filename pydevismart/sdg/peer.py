@@ -6,13 +6,14 @@ import asyncio
 import logging
 import re
 import struct
+from collections.abc import Awaitable, Callable
 
 from .. import crypto
 from ..errors import ConnectionClosed, PairingError, PeerRefused, ProtocolError
 from . import control
 from .framing import read_frame, write_frame
 from .grid import GridConnection
-from .mdg import MDGTunnel
+from .mdg import IncomingMDGTunnel, MDGTunnel
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ class PeerConnection:
     def my_peer_id(self) -> bytes:
         return self._grid.public_key
 
-    async def _open_forwarded(self, info: control.PeerInfo) -> MDGTunnel:
+    async def _open_forwarded(self, info: control.PeerInfo, *, incoming_peer: bytes | None = None) -> MDGTunnel:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(info.host, info.port), self.timeout)
         try:
             # Unencrypted forwarding request: tell the relay which tunnel we want
@@ -58,6 +59,10 @@ class PeerConnection:
                 if cmd == control.FWD_ERROR:
                     raise PeerRefused(f"connection refused by peer (code {control.parse_forward_error(payload)})")
                 raise ProtocolError(f"unknown forward packet {cmd}")
+            if incoming_peer is not None:
+                incoming = IncomingMDGTunnel(reader, writer, self._grid.private_key, self.timeout)
+                await incoming.accept(incoming_peer)
+                return incoming
             tunnel = MDGTunnel(reader, writer, self._grid.private_key, self.timeout)
             await tunnel.handshake()
             return tunnel
@@ -78,6 +83,16 @@ class PeerConnection:
         self.peer_id = peer_id
         self.protocol = protocol
         self._discard = _DISCARD_FIRST.get(protocol, 0)
+
+    async def accept(self, call: control.IncomingCall, peer_id: bytes) -> None:
+        """Join an accepted callback and verify the caller's identity inside the tunnel."""
+        if self._tunnel is not None:
+            raise ConnectionClosed("already connected")
+        async with asyncio.timeout(self.timeout):
+            self._tunnel = await self._open_forwarded(call.peer, incoming_peer=peer_id)
+        self.peer_id = peer_id
+        self.protocol = call.protocol
+        self._discard = _DISCARD_FIRST.get(call.protocol, 0)
 
     async def send(self, data: bytes) -> None:
         if self._tunnel is None:
@@ -102,7 +117,7 @@ class PeerConnection:
 class PairingConnection(PeerConnection):
     """Challenge-response pairing that proves knowledge of the OTP without sending it."""
 
-    async def pair(self, otp: str) -> bytes:
+    async def pair(self, otp: str, *, on_peer: Callable[[bytes], Awaitable[None]] | None = None) -> bytes:
         """Pair with the peer that generated `otp`; returns that peer's ID."""
         digits = re.sub(r"[^0-9]", "", otp)
         if len(digits) < 7:
@@ -113,6 +128,11 @@ class PairingConnection(PeerConnection):
         self._tunnel = tunnel
         self.peer_id = tunnel.server_pk
         try:
+            if self.peer_id is None:
+                raise ProtocolError("pairing tunnel did not identify the phone")
+            if on_peer is not None:
+                # iOS can call back as soon as the pairing result is sent.
+                await on_peer(self.peer_id)
             expected: bytes | None = None
             while True:
                 data = await self.recv()
