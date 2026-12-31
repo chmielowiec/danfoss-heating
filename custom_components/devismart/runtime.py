@@ -15,8 +15,11 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_PEER_ID, CONF_PRIVATE_KEY, CONF_ROOMS, PLATFORMS, ROOM_NAME, ROOM_PEER_ID
 from .coordinator import DeviSmartCoordinator
+from .devireg_binary_sensor import async_add_devismart_binary_sensors
 from .devireg_climate import async_add_devismart_climate
-from .icon_climate import async_add_icon_rooms
+from .icon_binary_sensor import IconHeatingSensor
+from .icon_climate import IconClimate
+from .icon_entity import async_add_icon_rooms
 from .pydevismart.icon import IconController
 from .pydevismart.manager import GridManager
 
@@ -38,6 +41,9 @@ class HeatingRuntime(ABC):
 
     @abstractmethod
     def setup_climate(self, add: AddEntitiesCallback) -> None: ...
+
+    @abstractmethod
+    def setup_binary_sensors(self, add: AddEntitiesCallback) -> None: ...
 
     @abstractmethod
     def diagnostic_devices(self) -> list[dict[str, Any]]: ...
@@ -82,6 +88,9 @@ class DeviRegRuntime(HeatingRuntime):
     def setup_climate(self, add: AddEntitiesCallback) -> None:
         async_add_devismart_climate(self.coordinators, add)
 
+    def setup_binary_sensors(self, add: AddEntitiesCallback) -> None:
+        async_add_devismart_binary_sensors(self.coordinators, add)
+
     def diagnostic_devices(self) -> list[dict[str, Any]]:
         return [
             {
@@ -98,7 +107,7 @@ class DeviRegRuntime(HeatingRuntime):
 
 
 class IconRuntime(HeatingRuntime):
-    platforms = [Platform.CLIMATE]
+    platforms = [Platform.CLIMATE, Platform.BINARY_SENSOR]
 
     def __init__(self, hass: HomeAssistant, entry: HeatingConfigEntry) -> None:
         super().__init__(hass, entry)
@@ -111,7 +120,10 @@ class IconRuntime(HeatingRuntime):
         await self.icon.stop()
 
     def setup_climate(self, add: AddEntitiesCallback) -> None:
-        self.entry.async_on_unload(async_add_icon_rooms(self.icon, add))
+        self.entry.async_on_unload(async_add_icon_rooms(self.icon, add, IconClimate))
+
+    def setup_binary_sensors(self, add: AddEntitiesCallback) -> None:
+        self.entry.async_on_unload(async_add_icon_rooms(self.icon, add, IconHeatingSensor))
 
     def diagnostic_devices(self) -> list[dict[str, Any]]:
         return [asdict(room) for room in self.icon.rooms.values()]

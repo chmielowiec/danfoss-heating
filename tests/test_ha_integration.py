@@ -38,6 +38,7 @@ from custom_components.devismart.const import (
 )
 from custom_components.devismart.pydevismart import crypto
 from custom_components.devismart.pydevismart.discovery import HouseConfig, Room
+from custom_components.devismart.pydevismart.dominion import Packet
 from custom_components.devismart.pydevismart.errors import PairingError
 from custom_components.devismart.pydevismart.sdg.grid import Endpoint
 from pydevismart.dominion import HEADER
@@ -91,6 +92,16 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
         assert state is not None
         assert state.state == HVACMode.HEAT
         assert state.attributes[ATTR_TEMPERATURE] == 21
+
+        registry = er.async_get(hass)
+        heating_id = registry.async_get_entity_id("binary_sensor", DOMAIN, f"icon_{fake.device_pk.hex()}_0_heating")
+        assert heating_id is not None
+        assert registry.async_get(heating_id).device_id == registry.async_get(state.entity_id).device_id
+        assert hass.states.get(heating_id).state == "on"
+        await controller._handle_packet(Packet(99, 4115, b"\x00"))
+        assert hass.states.get(heating_id).state == "off"
+        await controller._handle_packet(Packet(99, 4115, b"\x02"))
+        assert hass.states.get(heating_id).state == "off"
 
         confirmed = asyncio.Event()
 

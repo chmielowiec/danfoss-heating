@@ -2,39 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACAction, HVACMode
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
-from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.device_registry import DeviceInfo
-from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN
+from .icon_entity import IconRoomEntity
 from .pydevismart.errors import DeviSmartError
-from .pydevismart.icon import MAX_TEMPERATURE, MIN_TEMPERATURE, PRESETS, IconController, IconRoom
+from .pydevismart.icon import MAX_TEMPERATURE, MIN_TEMPERATURE, PRESETS
 
 
-@callback
-def async_add_icon_rooms(icon: IconController, add: AddEntitiesCallback) -> Callable[[], None]:
-    known: set[int] = set()
-
-    @callback
-    def discover() -> None:
-        numbers = sorted(icon.rooms.keys() - known)
-        if numbers:
-            known.update(numbers)
-            add([IconClimate(icon, number) for number in numbers])
-
-    discover()
-    return icon.subscribe(discover)
-
-
-class IconClimate(ClimateEntity):
-    _attr_should_poll = False
-    _attr_has_entity_name = True
+class IconClimate(IconRoomEntity, ClimateEntity):
     _attr_name = None
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_target_temperature_step = 0.5
@@ -45,24 +24,9 @@ class IconClimate(ClimateEntity):
     _attr_preset_modes = list(PRESETS)
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
 
-    def __init__(self, icon: IconController, number: int) -> None:
-        self._icon = icon
-        self._number = number
-        self._attr_unique_id = f"icon_{icon.peer_id.hex()}_{number}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, self._attr_unique_id)},
-            manufacturer="Danfoss",
-            model="Icon room",
-            name=self._room.name,
-        )
-
-    @property
-    def _room(self) -> IconRoom:
-        return self._icon.rooms[self._number]
-
     @property
     def available(self) -> bool:
-        return self._icon.available and self._room.current_temperature is not None
+        return super().available and self._room.current_temperature is not None
 
     @property
     def current_temperature(self) -> float | None:
@@ -84,9 +48,6 @@ class IconClimate(ClimateEntity):
     @property
     def preset_mode(self) -> str | None:
         return self._room.preset
-
-    async def async_added_to_hass(self) -> None:
-        self.async_on_remove(self._icon.subscribe(self.async_write_ha_state))
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         if hvac_mode != self.hvac_mode:
