@@ -1,0 +1,84 @@
+name: Validate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  library:
+    name: Python library (3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          enable-cache: false
+
+      - name: Check that the bundled library is up to date
+        run: |
+          diff -ru --exclude=__pycache__ --exclude=cli.py --exclude=__main__.py \
+            pydevismart custom_components/devismart/pydevismart
+
+      - name: Lint
+        run: uvx ruff@0.17.8 check .
+
+      - name: Test the library
+        run: |
+          uv run --no-project --python 3.12 --with . --with pytest==9.2.0 \
+            --with pytest-asyncio==1.5.0 --with pytest-socket==0.8.1 \
+            python -m pytest -q --ignore-glob='tests/test_ha_*.py'
+
+      - name: Build and verify the wheel
+        run: |
+          uv build --python 3.12
+          uv run --no-project --python 3.12 --with dist/*.whl pydevismart --help
+
+  integration:
+    name: Home Assistant integration (3.14)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          enable-cache: false
+
+      - name: Install and check test dependencies
+        run: |
+          uv venv --python 3.14
+          uv pip install . -r requirements_test.txt
+          uv pip check
+
+      - name: Test against Home Assistant
+        run: .venv/bin/python -m pytest -q
+
+  metadata:
+    name: Integration metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Hassfest validation
+        uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0
+
+      - name: HACS validation
+        # A custom fork can be installed before it meets the HACS catalog metadata requirements.
+        continue-on-error: true
+        uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
+        with:
+          category: integration
+          comment: "false"

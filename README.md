@@ -173,11 +173,13 @@ await dev.set_mode("manual"); await dev.set_target_temperature(22.5)
 ## Development
 
 ```
-uv venv --python 3.13 .venv && . .venv/bin/activate
-uv pip install pynacl pytest pytest-asyncio pytest-homeassistant-custom-component
-python -m pytest -q          # unit + end-to-end tests against an in-process fake grid + thermostat
+uv run --no-project --python 3.14 --with . --with-requirements requirements_test.txt python -m pytest -q
 ./scripts/sync_vendor.sh     # copy pydevismart into custom_components/devismart after library changes
 ```
+
+The Validate workflow also tests the library on Python 3.12, builds and checks the wheel, verifies
+that the bundled library matches the source, and runs Hassfest and HACS metadata checks. The HACS
+catalog check is informational for this custom repository.
 
 `tests/fake_grid.py` implements the *server* side of the grid, relay and thermostat independently of the
 client code, so the two halves verify each other. The grid handshake has also been verified against the

@@ -28,7 +28,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.devismart.const import (
     CONF_HOUSE_NAME,
@@ -515,7 +515,7 @@ async def test_config_flow_existing_key(hass: HomeAssistant, fake: FakeGrid):
 
 async def test_presets_home_away_and_boost(hass: HomeAssistant, fake: FakeGrid):
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+    from pytest_homeassistant.common import async_fire_time_changed
 
     await _setup(hass, fake)
     ent = _devireg_entity_id(hass, fake, CLIMATE_DOMAIN, "climate")
