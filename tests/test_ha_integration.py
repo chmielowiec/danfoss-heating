@@ -23,6 +23,7 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.const import ATTR_ENTITY_ID, ATTR_TEMPERATURE, STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.devismart.const import (
@@ -73,17 +74,15 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
     icon = FakeIcon()
     icon.values = {29250: b"\x05Salon", 768: pack("<h", 2050), 4106: b"\x00", 4115: b"\x01", 1289: pack("<h", 2100)}
     fake.thermostat = icon
-    entry = MockConfigEntry(
-        domain=DOMAIN,
-        title="Icon",
-        data={
-            "device_type": "icon",
-            CONF_PRIVATE_KEY: crypto.create_private_key().hex(),
-            CONF_PEER_ID: fake.device_pk.hex(),
-        },
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "icon"})
+    assert result["type"] is FlowResultType.FORM
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PRIVATE_KEY: crypto.create_private_key().hex(), CONF_PEER_ID: fake.device_pk.hex()}
     )
-    entry.add_to_hass(hass)
-    assert await hass.config_entries.async_setup(entry.entry_id)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    await hass.async_block_till_done()
     try:
         controller = entry.runtime_data.icon
         await asyncio.wait_for(controller.ready.wait(), 12)
@@ -138,65 +137,72 @@ async def _setup(hass: HomeAssistant, fake: FakeGrid) -> MockConfigEntry:
     return entry
 
 
+def _devireg_entity_id(hass: HomeAssistant, fake: FakeGrid, domain: str, key: str) -> str:
+    entity_id = er.async_get(hass).async_get_entity_id(domain, DOMAIN, f"{fake.device_pk.hex()}_{key}")
+    assert entity_id is not None
+    return entity_id
+
+
 async def test_setup_entities_and_services(hass: HomeAssistant, fake: FakeGrid):
     entry = await _setup(hass, fake)
-    climate = hass.states.get("climate.bathroom")
+    ent = _devireg_entity_id(hass, fake, CLIMATE_DOMAIN, "climate")
+    climate = hass.states.get(ent)
     assert climate is not None, [s.entity_id for s in hass.states.async_all()]
     assert climate.state == HVACMode.HEAT
     assert climate.attributes["current_temperature"] == 22.1
     assert climate.attributes["temperature"] == 23.0
     assert climate.attributes["preset_mode"] == "schedule"
     assert climate.attributes["hvac_action"] == HVACAction.HEATING
-    assert hass.states.get("sensor.bathroom_floor_temperature").state == "24.5"
-    assert hass.states.get("sensor.bathroom_energy_last_7_days").state == "5.0"
-    assert hass.states.get("binary_sensor.bathroom_heating").state == "on"
-    assert hass.states.get("select.bathroom_control_mode").state == "schedule"
+    assert hass.states.get(_devireg_entity_id(hass, fake, "sensor", "temperature_floor")).state == "24.5"
+    assert hass.states.get(_devireg_entity_id(hass, fake, "sensor", "energy_7d")).state == "5.0"
+    assert hass.states.get(_devireg_entity_id(hass, fake, "binary_sensor", "heating")).state == "on"
+    assert hass.states.get(_devireg_entity_id(hass, fake, "select", "mode")).state == "schedule"
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         SERVICE_SET_PRESET_MODE,
-        {ATTR_ENTITY_ID: "climate.bathroom", ATTR_PRESET_MODE: "manual"},
+        {ATTR_ENTITY_ID: ent, ATTR_PRESET_MODE: "manual"},
         blocking=True,
     )
     await asyncio.sleep(0.3)
     await hass.async_block_till_done()
-    assert hass.states.get("climate.bathroom").attributes["preset_mode"] == "manual"
+    assert hass.states.get(ent).attributes["preset_mode"] == "manual"
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         SERVICE_SET_TEMPERATURE,
-        {ATTR_ENTITY_ID: "climate.bathroom", ATTR_TEMPERATURE: 19.5},
+        {ATTR_ENTITY_ID: ent, ATTR_TEMPERATURE: 19.5},
         blocking=True,
     )
     await asyncio.sleep(0.3)
     await hass.async_block_till_done()
-    assert hass.states.get("climate.bathroom").attributes["temperature"] == 19.5
-    assert hass.states.get("number.bathroom_manual_setpoint").state == "19.5"
+    assert hass.states.get(ent).attributes["temperature"] == 19.5
+    assert hass.states.get(_devireg_entity_id(hass, fake, "number", "setpoint_manual")).state == "19.5"
 
     await hass.services.async_call(
         CLIMATE_DOMAIN,
         SERVICE_SET_HVAC_MODE,
-        {ATTR_ENTITY_ID: "climate.bathroom", ATTR_HVAC_MODE: HVACMode.OFF},
+        {ATTR_ENTITY_ID: ent, ATTR_HVAC_MODE: HVACMode.OFF},
         blocking=True,
     )
     await asyncio.sleep(0.3)
     await hass.async_block_till_done()
-    st = hass.states.get("climate.bathroom")
+    st = hass.states.get(ent)
     assert st.state == HVACMode.OFF and st.attributes["hvac_action"] == HVACAction.OFF
 
     # Kill the grid: entities go unavailable, then recover without any HA reload
     await fake.kill_grid_connections()
     for _ in range(50):
         await asyncio.sleep(0.1)
-        if hass.states.get("climate.bathroom").state == STATE_UNAVAILABLE:
+        if hass.states.get(ent).state == STATE_UNAVAILABLE:
             break
-    assert hass.states.get("climate.bathroom").state == STATE_UNAVAILABLE
+    assert hass.states.get(ent).state == STATE_UNAVAILABLE
     for _ in range(150):
         await asyncio.sleep(0.1)
         await hass.async_block_till_done()
-        if hass.states.get("climate.bathroom").state != STATE_UNAVAILABLE:
+        if hass.states.get(ent).state != STATE_UNAVAILABLE:
             break
-    assert hass.states.get("climate.bathroom").state == HVACMode.OFF
+    assert hass.states.get(ent).state == HVACMode.OFF
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
@@ -224,45 +230,46 @@ async def test_config_flow_pairing(hass: HomeAssistant, fake: FakeGrid):
     assert result["title"] == "My flat"
     assert result["data"][CONF_ROOMS] == [{"name": "Bathroom", "peer_id": fake.device_pk.hex()}]
     assert len(result["data"][CONF_PRIVATE_KEY]) == 64
-    assert hass.states.get("climate.bathroom") is not None
+    assert hass.states.get(_devireg_entity_id(hass, fake, CLIMATE_DOMAIN, "climate")) is not None
 
 
 async def test_schedule_services(hass: HomeAssistant, fake: FakeGrid):
     from homeassistant.exceptions import ServiceValidationError
 
     await _setup(hass, fake)
+    ent = _devireg_entity_id(hass, fake, CLIMATE_DOMAIN, "climate")
     for _ in range(30):
         await asyncio.sleep(0.1)
         await hass.async_block_till_done()
-        if hass.states.get("climate.bathroom").attributes.get("schedule"):
+        if hass.states.get(ent).attributes.get("schedule"):
             break
-    assert hass.states.get("climate.bathroom").attributes["schedule"]["mon"] == ["06:00-08:00", "16:00-22:30"]
+    assert hass.states.get(ent).attributes["schedule"]["mon"] == ["06:00-08:00", "16:00-22:30"]
 
     resp = await hass.services.async_call(
-        DOMAIN, "get_schedule", {ATTR_ENTITY_ID: "climate.bathroom"}, blocking=True, return_response=True
+        DOMAIN, "get_schedule", {ATTR_ENTITY_ID: ent}, blocking=True, return_response=True
     )
-    assert resp["climate.bathroom"]["schedule"]["sat"] == ["07:00-22:30"]
+    assert resp[ent]["schedule"]["sat"] == ["07:00-22:30"]
 
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN,
             "set_schedule",
-            {ATTR_ENTITY_ID: "climate.bathroom", "schedule": {"mon": ["06:00-09:00", "08:00-10:00"]}},
+            {ATTR_ENTITY_ID: ent, "schedule": {"mon": ["06:00-09:00", "08:00-10:00"]}},
             blocking=True,
         )
 
     await hass.services.async_call(
         DOMAIN,
         "set_schedule",
-        {ATTR_ENTITY_ID: "climate.bathroom", "schedule": {"mon": ["05:00-07:30"], "sun": ["08:00-20:00"]}},
+        {ATTR_ENTITY_ID: ent, "schedule": {"mon": ["05:00-07:30"], "sun": ["08:00-20:00"]}},
         blocking=True,
     )
     for _ in range(30):
         await asyncio.sleep(0.1)
         await hass.async_block_till_done()
-        if hass.states.get("climate.bathroom").attributes["schedule"]["mon"] == ["05:00-07:30"]:
+        if hass.states.get(ent).attributes["schedule"]["mon"] == ["05:00-07:30"]:
             break
-    sched = hass.states.get("climate.bathroom").attributes["schedule"]
+    sched = hass.states.get(ent).attributes["schedule"]
     assert sched["mon"] == ["05:00-07:30"] and sched["sun"] == ["08:00-20:00"] and sched["tue"] == []
 
 
@@ -294,7 +301,7 @@ async def test_config_flow_existing_key(hass: HomeAssistant, fake: FakeGrid):
     await hass.async_block_till_done()
     assert result["type"] is FlowResultType.CREATE_ENTRY and result["title"] == "Wichrowa"
     assert result["data"][CONF_PRIVATE_KEY] == key
-    assert hass.states.get("climate.bathroom") is not None  # named after the room reported by the device
+    assert hass.states.get(_devireg_entity_id(hass, fake, CLIMATE_DOMAIN, "climate")) is not None
 
 
 async def test_presets_home_away_and_boost(hass: HomeAssistant, fake: FakeGrid):
@@ -302,7 +309,7 @@ async def test_presets_home_away_and_boost(hass: HomeAssistant, fake: FakeGrid):
     from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
     await _setup(hass, fake)
-    ent = "climate.bathroom"
+    ent = _devireg_entity_id(hass, fake, CLIMATE_DOMAIN, "climate")
 
     async def settle(pred, n=30):
         for _ in range(n):
@@ -336,4 +343,4 @@ async def test_presets_home_away_and_boost(hass: HomeAssistant, fake: FakeGrid):
     async_fire_time_changed(hass, dt_util.utcnow() + __import__("datetime").timedelta(minutes=31))
     await settle(lambda st: st.attributes["preset_mode"] == "schedule" and st.attributes["boost_until"] is None, n=60)
     # manual setpoint restored to its pre-boost value
-    assert hass.states.get("number.bathroom_manual_setpoint").state == "19.0"
+    assert hass.states.get(_devireg_entity_id(hass, fake, "number", "setpoint_manual")).state == "19.0"
