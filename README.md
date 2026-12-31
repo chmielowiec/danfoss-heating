@@ -1,6 +1,6 @@
 # Danfoss Heating for Home Assistant (pure Python)
 
-## Danfoss Icon support in this fork
+## Danfoss Icon setup
 
 Install `chmielowiec/danfoss-heating` as a custom integration from its default branch.
 In **Settings → Devices & services → Add integration**,
@@ -32,9 +32,9 @@ select **Danfoss Heating**, then choose how to connect to the Icon controller.
 - Native entities do not take over the old MQTT registry entries automatically.
   Check existing dashboards and automation targets before retiring the MQTT entities.
 
-A native Home Assistant integration and Python library for Danfoss **DEVIreg Smart** floor-heating
-thermostats. No Java, no MQTT bridge, no add-on: the integration talks the thermostat's own
-SecureDeviceGrid protocol directly from Home Assistant's Python process.
+A native Home Assistant integration and Python library for **Danfoss Icon** and **DEVIreg Smart**.
+The integration uses [pydanfoss-heating](https://github.com/chmielowiec/pydanfoss-heating) from PyPI
+to talk directly to SecureDeviceGrid from Home Assistant, without Java, an add-on, or an MQTT bridge.
 
 The protocol is a port of [OpenSDG](https://github.com/Sonic-Amiga/opensdg) (GPL-3.0); crypto comes from
 libsodium via PyNaCl, which Home Assistant already ships.
@@ -82,9 +82,9 @@ Everything the app can do is exposed as entities and services, so ordinary HA au
 | Force economy (cheap-hours / nobody home) | preset `away` = manual mode at the economy setpoint |
 | Fixed temperature | preset `manual` + `climate.set_temperature`, or `number.<room>_manual_setpoint` |
 | Frost protection / off | preset `frost_protection` / `climate.turn_off` |
-| Heat hard for a while, then go back | `devismart.boost` (temperature + duration), `devismart.cancel_boost` |
+| Heat hard for a while, then go back | `danfoss_heating.boost` (temperature + duration), `danfoss_heating.cancel_boost` |
 | Change comfort/economy levels themselves | `number.<room>_comfort_at_home_setpoint`, `number.<room>_economy_asleep_away_setpoint` |
-| Rewrite the weekly schedule | `devismart.set_schedule`, read with `devismart.get_schedule` or the climate `schedule` attribute |
+| Rewrite the weekly schedule | `danfoss_heating.set_schedule`, read with `danfoss_heating.get_schedule` or the climate `schedule` attribute |
 
 Electricity price example (cheap hours → comfort, expensive → economy):
 
@@ -121,7 +121,7 @@ After a shower (humidity spike) example:
         entity_id: sensor.czujnik_wilgotnosci_wilgotnosc
         above: 75
     action:
-      - service: devismart.boost
+      - service: danfoss_heating.boost
         target: {entity_id: climate.lazienka}
         data: {temperature: 27, duration: "00:45:00"}
 ```
@@ -129,7 +129,7 @@ After a shower (humidity spike) example:
 Weekly schedule (up to 5 "at home" periods per day, 30-minute steps; days omitted = economy all day):
 
 ```yaml
-service: devismart.set_schedule
+service: danfoss_heating.set_schedule
 target: {entity_id: climate.lazienka}
 data:
   schedule:
@@ -153,33 +153,20 @@ The flow connects to the thermostat to verify the key before creating the entry.
 
 ## Library / CLI
 
-```
-uv venv && . .venv/bin/activate && uv pip install -e .
-pydevismart pair                       # OTP pairing, writes devismart.json
-pydevismart monitor                    # live state stream
-pydevismart set --device Bathroom --mode manual --temp 22.5
-pydevismart set --device Bathroom --switch forecast on
-```
-
-```python
-from pydevismart import GridManager, DeviSmartDevice
-mgr = GridManager(private_key)
-dev = DeviSmartDevice(mgr.grid, peer_id, name="Bathroom")
-dev.add_listener(lambda d: print(d.state.current_temperature, d.state.mode))
-await dev.start()
-await dev.set_mode("manual"); await dev.set_target_temperature(22.5)
-```
+See the [library repository](https://github.com/chmielowiec/pydanfoss-heating) for installation,
+the Python API, and CLI usage.
 
 ## Development
 
 ```
-uv run --no-project --python 3.14 --with . --with-requirements requirements_test.txt python -m pytest -q
-./scripts/sync_vendor.sh     # copy pydevismart into custom_components/devismart after library changes
+uv venv --python 3.14
+.venv/bin/python -c 'import json; print(*json.load(open("custom_components/danfoss_heating/manifest.json"))["requirements"], sep="\n")' > .venv/requirements-danfoss.txt
+uv pip install -r requirements_test.txt -r .venv/requirements-danfoss.txt
+.venv/bin/python -m pytest -q
 ```
 
-The Validate workflow also tests the library on Python 3.12, builds and checks the wheel, verifies
-that the bundled library matches the source, and runs Hassfest and HACS metadata checks. The HACS
-catalog check is informational for this custom repository.
+The Validate workflow uses the package version declared in the manifest and runs Hassfest and HACS
+metadata checks. The HACS catalog check is informational for this custom repository.
 
 `tests/fake_grid.py` implements the *server* side of the grid, relay and thermostat independently of the
 client code, so the two halves verify each other. The grid handshake has also been verified against the
@@ -189,4 +176,4 @@ real Danfoss grid.
 
 * The thermostat has no LAN API; all traffic goes through Danfoss's grid servers (same as the app).
 * Vacation periods with explicit start/end dates are not exposed (the `vacation` preset starts one immediately).
-* The upstream DEVIreg integration does not support Danfoss Icon. This fork adds support for an already-paired Icon controller as described above.
+* The upstream DEVIreg integration does not support Danfoss Icon. This fork supports the original Icon controller.

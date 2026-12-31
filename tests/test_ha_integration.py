@@ -30,7 +30,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 from pytest_homeassistant.common import MockConfigEntry
 
-from custom_components.devismart.const import (
+from custom_components.danfoss_heating.const import (
     CONF_HOUSE_NAME,
     CONF_HOUSE_PEER_ID,
     CONF_OTP,
@@ -40,12 +40,11 @@ from custom_components.devismart.const import (
     CONF_USER_NAME,
     DOMAIN,
 )
-from custom_components.devismart.pydevismart import crypto
-from custom_components.devismart.pydevismart.discovery import HouseConfig, Room
-from custom_components.devismart.pydevismart.dominion import CONFIG_PROTOCOL_NAME, Msg, MsgClass, Packet
-from custom_components.devismart.pydevismart.errors import GridError, PairingError, ProtocolError
-from custom_components.devismart.pydevismart.sdg.grid import Endpoint
-from pydevismart.dominion import HEADER
+from pydanfoss_heating import crypto
+from pydanfoss_heating.discovery import HouseConfig, Room
+from pydanfoss_heating.dominion import CONFIG_PROTOCOL_NAME, HEADER, Msg, MsgClass, Packet
+from pydanfoss_heating.errors import GridError, PairingError, ProtocolError
+from pydanfoss_heating.sdg.grid import Endpoint
 
 from .fake_grid import FakeGrid, FakeThermostat
 
@@ -61,7 +60,7 @@ def auto_enable_custom_integrations(enable_custom_integrations):
 async def fake():
     g = FakeGrid()
     await g.start()
-    with patch("custom_components.devismart.pydevismart.manager.DANFOSS_GRID", (Endpoint("127.0.0.1", g.grid_port),)):
+    with patch("pydanfoss_heating.manager.DANFOSS_GRID", (Endpoint("127.0.0.1", g.grid_port),)):
         yield g
     await g.stop()
 
@@ -258,8 +257,8 @@ async def test_icon_share_home(hass: HomeAssistant, fake: FakeGrid, step_id):
     fake.thermostat = icon
     phone_id = bytes(range(32))
     config = json.dumps({"houseName": "Test Icon", "housePeerId": f" {fake.device_pk.hex().upper()} "}).encode()
-    discovery = "custom_components.devismart.pydevismart.discovery"
-    grid_class = "custom_components.devismart.pydevismart.sdg.grid.GridConnection"
+    discovery = "pydanfoss_heating.discovery"
+    grid_class = "pydanfoss_heating.sdg.grid.GridConnection"
 
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     flow_id = result["flow_id"]
@@ -424,13 +423,13 @@ async def test_config_flow_pairing(hass: HomeAssistant, fake: FakeGrid):
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "pair"})
     assert result["type"] is FlowResultType.FORM and result["step_id"] == "pair"
 
-    with patch("custom_components.devismart.config_flow.pair_and_fetch_config", side_effect=PairingError("nope")):
+    with patch("custom_components.danfoss_heating.config_flow.pair_and_fetch_config", side_effect=PairingError("nope")):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_USER_NAME: "HA", CONF_OTP: "123-456-789"}
         )
     assert result["type"] is FlowResultType.FORM and result["errors"] == {"base": "invalid_otp"}
 
-    with patch("custom_components.devismart.config_flow.pair_and_fetch_config", return_value=house):
+    with patch("custom_components.danfoss_heating.config_flow.pair_and_fetch_config", return_value=house):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_USER_NAME: "HA", CONF_OTP: "123456789"}
         )
@@ -483,8 +482,6 @@ async def test_schedule_services(hass: HomeAssistant, fake: FakeGrid):
 
 
 async def test_config_flow_existing_key(hass: HomeAssistant, fake: FakeGrid):
-    from custom_components.devismart.const import CONF_PEER_ID
-
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "manual"})
     assert result["step_id"] == "manual"

@@ -10,38 +10,6 @@ permissions:
   contents: read
 
 jobs:
-  library:
-    name: Python library (3.12)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.10"
-          enable-cache: false
-
-      - name: Check that the bundled library is up to date
-        run: |
-          diff -ru --exclude=__pycache__ --exclude=cli.py --exclude=__main__.py \
-            pydevismart custom_components/devismart/pydevismart
-
-      - name: Lint
-        run: uvx ruff@0.17.8 check .
-
-      - name: Test the library
-        run: |
-          uv run --no-project --python 3.12 --with . --with pytest==9.2.0 \
-            --with pytest-asyncio==1.5.0 --with pytest-socket==0.8.1 \
-            python -m pytest -q --ignore-glob='tests/test_ha_*.py'
-
-      - name: Build and verify the wheel
-        run: |
-          uv build --python 3.12
-          uv run --no-project --python 3.12 --with dist/*.whl pydevismart --help
-
   integration:
     name: Home Assistant integration (3.14)
     runs-on: ubuntu-latest
@@ -55,10 +23,14 @@ jobs:
           version: "0.13.10"
           enable-cache: false
 
+      - name: Lint
+        run: uvx ruff@0.17.8 check .
+
       - name: Install and check test dependencies
         run: |
           uv venv --python 3.14
-          uv pip install . -r requirements_test.txt
+          .venv/bin/python -c 'import json; print(*json.load(open("custom_components/danfoss_heating/manifest.json"))["requirements"], sep="\n")' > "$RUNNER_TEMP/danfoss-requirements.txt"
+          uv pip install -r requirements_test.txt -r "$RUNNER_TEMP/danfoss-requirements.txt"
           uv pip check
 
       - name: Test against Home Assistant

@@ -9,11 +9,11 @@ from __future__ import annotations
 import asyncio
 import struct
 
-from pydevismart import crypto
-from pydevismart import dominion as dom
-from pydevismart import protobuf as pb
-from pydevismart.sdg import control
-from pydevismart.sdg.mdg import (
+from pydanfoss_heating import crypto
+from pydanfoss_heating import dominion as dom
+from pydanfoss_heating import protobuf as pb
+from pydanfoss_heating.sdg import control
+from pydanfoss_heating.sdg.mdg import (
     CMD_COOK,
     CMD_HELO,
     CMD_MESG,

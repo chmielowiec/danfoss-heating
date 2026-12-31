@@ -1,0 +1,14 @@
+{
+  "domain": "danfoss_heating",
+  "name": "Danfoss Heating",
+  "codeowners": ["@chmielowiec"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/chmielowiec/danfoss-heating",
+  "integration_type": "hub",
+  "iot_class": "cloud_push",
+  "issue_tracker": "https://github.com/chmielowiec/danfoss-heating/issues",
+  "loggers": ["custom_components.danfoss_heating", "pydanfoss_heating"],
+  "requirements": ["pydanfoss-heating==0.1.0"],
+  "version": "0.2.0"
+}
