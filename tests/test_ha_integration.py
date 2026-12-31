@@ -73,7 +73,17 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
             return super().handle(data) if data[1] == 99 else b""
 
     icon = FakeIcon()
-    icon.values = {29250: b"\x05Salon", 768: pack("<h", 2050), 4106: b"\x00", 4115: b"\x01", 1289: pack("<h", 2100)}
+    icon.values = {
+        29250: b"\x05Salon",
+        768: pack("<h", 2050),
+        4106: b"\x00",
+        4115: b"\x01",
+        1289: pack("<h", 2100),
+        1290: pack("<h", 1800),
+        1291: pack("<h", 1900),
+        1008: b"\x00\x00",
+        4144: b"\x80",
+    }
     fake.thermostat = icon
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "icon"})
@@ -103,13 +113,52 @@ async def test_icon_entry_discovers_room_and_confirms_temperature(hass: HomeAssi
         await controller._handle_packet(Packet(99, 4115, b"\x02"))
         assert hass.states.get(heating_id).state == "off"
 
+        room_id = f"icon_{fake.device_pk.hex()}_0"
+        problem_id = registry.async_get_entity_id("binary_sensor", DOMAIN, f"{room_id}_communication_problem")
+        assert problem_id is not None
+        assert hass.states.get(problem_id).state == "off"
+        await controller._handle_packet(Packet(99, 1008, b"\x01\x01"))
+        assert hass.states.get(problem_id).state == "on"
+        await controller._handle_packet(Packet(99, 1008, b"\x02\x01"))
+        assert hass.states.get(problem_id).state == "unknown"
+
+        duty_id = registry.async_get_entity_id("sensor", DOMAIN, f"{room_id}_output_duty_cycle")
+        assert duty_id is not None
+        assert registry.async_get(duty_id).disabled_by == er.RegistryEntryDisabler.INTEGRATION
+        assert controller.rooms[0].output_duty_cycle == 50.2
+
+        for preset, temp in [("home", 21), ("away", 18), ("sleep", 19)]:
+            number_id = registry.async_get_entity_id("number", DOMAIN, f"{room_id}_setpoint_{preset}")
+            assert number_id is not None
+            assert float(hass.states.get(number_id).state) == temp
+
+        sleep_id = registry.async_get_entity_id("number", DOMAIN, f"{room_id}_setpoint_sleep")
         confirmed = asyncio.Event()
 
         def check_setpoint() -> None:
-            if controller.rooms[0].target_temperature == 22:
+            if controller.rooms[0].setpoints.get("sleep") == 19.5:
                 confirmed.set()
 
         unsubscribe = controller.subscribe(check_setpoint)
+        try:
+            await hass.services.async_call(
+                "number", "set_value", {ATTR_ENTITY_ID: sleep_id, "value": 19.5}, blocking=True
+            )
+            await asyncio.wait_for(confirmed.wait(), 5)
+            assert (1291, pack("<h", 1950)) in icon.writes
+            assert float(hass.states.get(sleep_id).state) == 19.5
+            assert controller.rooms[0].preset == "home"
+            assert hass.states.get(state.entity_id).attributes[ATTR_TEMPERATURE] == 21
+        finally:
+            unsubscribe()
+
+        confirmed.clear()
+
+        def check_active_setpoint() -> None:
+            if controller.rooms[0].target_temperature == 22:
+                confirmed.set()
+
+        unsubscribe = controller.subscribe(check_active_setpoint)
         try:
             await hass.services.async_call(
                 CLIMATE_DOMAIN,

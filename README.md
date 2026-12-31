@@ -14,6 +14,10 @@ select **Danfoss Heating → Danfoss Icon (use an existing paired key)**.
   selecting Home/Away/Sleep presets, and changing the temperature for the active preset. Heating/cooling
   selection stays at the controller. Icon pairing with a one-time code is not implemented.
 - Each room also has a heating binary sensor based on the action reported by the controller.
+- Separate Home, Away and Sleep numbers edit each preset without activating it. The communication
+  diagnostic reports a room communication fault only when the controller supplies a known status.
+  The slow-window output duty cycle (%) diagnostic is disabled by default; enable it per room if
+  your controller reports it. It is not a measurement of energy use.
 - Native entities do not take over the old MQTT registry entries automatically.
   Check existing dashboards and automation targets before retiring the MQTT entities.
 

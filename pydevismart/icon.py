@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from math import isfinite
 from struct import pack
 
@@ -20,12 +20,16 @@ LAST_ROOM = 143
 ROOM_NAME = 29250
 ROOM_TEMPERATURE = 768
 ACTIVE_TARGET = 816
+ROOM_ERROR_CODE = 1008
+ROOM_COMMUNICATION_LOST = 0x0101
 ROOM_PRESET = 4106
 HEATING_STATE = 4115
+OUTPUT_DUTY_CYCLE_SLOW = 4144
 ALL_ROOMS = 190
 VACATION_SETPOINT = 2955
 PRESETS = ("home", "away", "sleep")
 SETPOINTS = {"home": 1289, "away": 1290, "sleep": 1291}
+PRESET_BY_SETPOINT = {code: preset for preset, code in SETPOINTS.items()}
 MIN_TEMPERATURE = 5.0
 MAX_TEMPERATURE = 35.0
 
@@ -40,6 +44,9 @@ class IconRoom:
     preset: str | None = None
     mode: str | None = None
     action: str | None = None
+    setpoints: dict[str, float | None] = field(default_factory=dict)
+    error_code: int | None = None
+    output_duty_cycle: float | None = None
 
 
 class IconController:
@@ -55,7 +62,6 @@ class IconController:
         self._task: asyncio.Task[None] | None = None
         self._send_lock = asyncio.Lock()
         self._command_lock = asyncio.Lock()
-        self._setpoints: dict[tuple[int, str], float | None] = {}
 
     def subscribe(self, listener: Callable[[], None]) -> Callable[[], None]:
         self._listeners.append(listener)
@@ -82,7 +88,6 @@ class IconController:
                 peer = PeerConnection(await self.manager.grid())
                 await peer.connect(self.peer_id, dominion.PROTOCOL_NAME)
                 self._peer = peer
-                self._setpoints.clear()
                 self.rooms = {number: IconRoom(number, room.name) for number, room in self.rooms.items()}
                 self.available = True
                 self._notify()
@@ -129,7 +134,10 @@ class IconController:
             if not name:
                 return
             self.rooms[number] = replace(room, name=name) if room else IconRoom(number, name)
-            for requested in (ROOM_TEMPERATURE, ROOM_PRESET, HEATING_STATE, *SETPOINTS.values()):
+            for requested in (
+                ROOM_TEMPERATURE, ROOM_PRESET, HEATING_STATE, *SETPOINTS.values(),
+                ROOM_ERROR_CODE, OUTPUT_DUTY_CYCLE_SLOW,
+            ):
                 await self._send(packet.msg_class, requested)
             self._notify()
             return
@@ -140,9 +148,9 @@ class IconController:
         elif code == ROOM_PRESET:
             index = packet.u8()
             preset = PRESETS[index] if index < len(PRESETS) else None
-            target = self._setpoints.get((number, preset)) if preset is not None else None
+            target = room.setpoints.get(preset) if preset is not None else None
             room = replace(room, preset=preset, target_temperature=target)
-            if preset is not None and (number, preset) not in self._setpoints:
+            if preset is not None and preset not in room.setpoints:
                 await self._send(packet.msg_class, SETPOINTS[preset])
         elif code == HEATING_STATE:
             state = packet.u8()
@@ -152,11 +160,18 @@ class IconController:
             room = replace(room, mode=mode or room.mode, action={0: "idle", 1: "heating", 2: "cooling"}.get(state))
         elif code == ACTIVE_TARGET:
             room = replace(room, reported_target=packet.decimal())
-        elif code in SETPOINTS.values():
-            preset = next(preset for preset, msg_code in SETPOINTS.items() if msg_code == code)
-            self._setpoints[number, preset] = packet.decimal()
-            if room.preset == preset:
-                room = replace(room, target_temperature=self._setpoints[number, preset])
+        elif code == ROOM_ERROR_CODE:
+            room = replace(room, error_code=packet.u16())
+        elif code == OUTPUT_DUTY_CYCLE_SLOW:
+            room = replace(room, output_duty_cycle=round(packet.u8() * 100 / 255, 1))
+        elif code in PRESET_BY_SETPOINT:
+            preset = PRESET_BY_SETPOINT[code]
+            value = packet.decimal()
+            room = replace(
+                room,
+                setpoints={**room.setpoints, preset: value},
+                target_temperature=value if room.preset == preset else room.target_temperature,
+            )
         else:
             return
         if room == self.rooms[number]:
@@ -166,11 +181,12 @@ class IconController:
             self.ready.set()
         self._notify()
 
-    async def set_temperature(self, number: int, temperature: float) -> None:
+    async def set_temperature(self, number: int, temperature: float, *, preset: str | None = None) -> None:
         if not isfinite(temperature) or not MIN_TEMPERATURE <= temperature <= MAX_TEMPERATURE:
             raise ValueError(f"Temperature must be between {MIN_TEMPERATURE:g} and {MAX_TEMPERATURE:g} °C")
         async with self._command_lock:
-            preset = self.rooms[number].preset
+            if preset is None:
+                preset = self.rooms[number].preset
             if preset is None:
                 raise ProtocolError("The room has not reported its active preset")
             code = SETPOINTS[preset]

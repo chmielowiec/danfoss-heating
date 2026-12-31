@@ -81,6 +81,9 @@
       }
     },
     "sensor": {
+      "icon_output_duty_cycle": {
+        "name": "Output duty cycle (slow)"
+      },
       "temperature_floor": {
         "name": "Floor temperature"
       },
@@ -121,6 +124,9 @@
       }
     },
     "binary_sensor": {
+      "icon_communication_problem": {
+        "name": "Thermostat communication problem"
+      },
       "heating": {
         "name": "Heating"
       },
@@ -164,6 +170,15 @@
       }
     },
     "number": {
+      "icon_setpoint_home": {
+        "name": "Home setpoint"
+      },
+      "icon_setpoint_away": {
+        "name": "Away setpoint"
+      },
+      "icon_setpoint_sleep": {
+        "name": "Sleep setpoint"
+      },
       "setpoint_comfort": {
         "name": "Comfort (at home) setpoint"
       },

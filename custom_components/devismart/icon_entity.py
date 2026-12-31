@@ -13,7 +13,7 @@ from .pydevismart.icon import IconController, IconRoom
 
 @callback
 def async_add_icon_rooms(
-    icon: IconController, add: AddEntitiesCallback, make_entity: Callable[[IconController, int], Entity]
+    icon: IconController, add: AddEntitiesCallback, *factories: Callable[[IconController, int], Entity]
 ) -> Callable[[], None]:
     known: set[int] = set()
 
@@ -22,7 +22,7 @@ def async_add_icon_rooms(
         numbers = sorted(icon.rooms.keys() - known)
         if numbers:
             known.update(numbers)
-            add([make_entity(icon, number) for number in numbers])
+            add([make_entity(icon, number) for number in numbers for make_entity in factories])
 
     discover()
     return icon.subscribe(discover)

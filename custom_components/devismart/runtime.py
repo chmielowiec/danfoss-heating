@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from abc import ABC, abstractmethod
 from dataclasses import asdict
+from functools import partial
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -17,10 +18,14 @@ from .const import CONF_PEER_ID, CONF_PRIVATE_KEY, CONF_ROOMS, PLATFORMS, ROOM_N
 from .coordinator import DeviSmartCoordinator
 from .devireg_binary_sensor import async_add_devismart_binary_sensors
 from .devireg_climate import async_add_devismart_climate
-from .icon_binary_sensor import IconHeatingSensor
+from .devireg_number import async_add_devismart_numbers
+from .devireg_sensor import async_add_devismart_sensors
+from .icon_binary_sensor import IconHeatingSensor, IconRoomCommunicationProblem
 from .icon_climate import IconClimate
 from .icon_entity import async_add_icon_rooms
-from .pydevismart.icon import IconController
+from .icon_number import IconSetpointNumber
+from .icon_sensor import IconOutputDutyCycle
+from .pydevismart.icon import PRESETS, IconController
 from .pydevismart.manager import GridManager
 
 type HeatingConfigEntry = ConfigEntry[HeatingRuntime]
@@ -44,6 +49,12 @@ class HeatingRuntime(ABC):
 
     @abstractmethod
     def setup_binary_sensors(self, add: AddEntitiesCallback) -> None: ...
+
+    @abstractmethod
+    def setup_numbers(self, add: AddEntitiesCallback) -> None: ...
+
+    @abstractmethod
+    def setup_sensors(self, add: AddEntitiesCallback) -> None: ...
 
     @abstractmethod
     def diagnostic_devices(self) -> list[dict[str, Any]]: ...
@@ -91,6 +102,12 @@ class DeviRegRuntime(HeatingRuntime):
     def setup_binary_sensors(self, add: AddEntitiesCallback) -> None:
         async_add_devismart_binary_sensors(self.coordinators, add)
 
+    def setup_numbers(self, add: AddEntitiesCallback) -> None:
+        async_add_devismart_numbers(self.coordinators, add)
+
+    def setup_sensors(self, add: AddEntitiesCallback) -> None:
+        async_add_devismart_sensors(self.coordinators, add)
+
     def diagnostic_devices(self) -> list[dict[str, Any]]:
         return [
             {
@@ -107,7 +124,7 @@ class DeviRegRuntime(HeatingRuntime):
 
 
 class IconRuntime(HeatingRuntime):
-    platforms = [Platform.CLIMATE, Platform.BINARY_SENSOR]
+    platforms = [Platform.CLIMATE, Platform.BINARY_SENSOR, Platform.NUMBER, Platform.SENSOR]
 
     def __init__(self, hass: HomeAssistant, entry: HeatingConfigEntry) -> None:
         super().__init__(hass, entry)
@@ -123,7 +140,16 @@ class IconRuntime(HeatingRuntime):
         self.entry.async_on_unload(async_add_icon_rooms(self.icon, add, IconClimate))
 
     def setup_binary_sensors(self, add: AddEntitiesCallback) -> None:
-        self.entry.async_on_unload(async_add_icon_rooms(self.icon, add, IconHeatingSensor))
+        self.entry.async_on_unload(
+            async_add_icon_rooms(self.icon, add, IconHeatingSensor, IconRoomCommunicationProblem)
+        )
+
+    def setup_numbers(self, add: AddEntitiesCallback) -> None:
+        factories = (partial(IconSetpointNumber, preset=preset) for preset in PRESETS)
+        self.entry.async_on_unload(async_add_icon_rooms(self.icon, add, *factories))
+
+    def setup_sensors(self, add: AddEntitiesCallback) -> None:
+        self.entry.async_on_unload(async_add_icon_rooms(self.icon, add, IconOutputDutyCycle))
 
     def diagnostic_devices(self) -> list[dict[str, Any]]:
         return [asdict(room) for room in self.icon.rooms.values()]
